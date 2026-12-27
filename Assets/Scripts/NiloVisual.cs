@@ -1,0 +1,239 @@
+using System;
+using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
+using Object = UnityEngine.Object;
+
+namespace GameTwo
+{
+    internal sealed class NiloVisual : IDisposable
+    {
+        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp }
+
+        const string ModelPath = "Nilo/Nilo";
+        const float ModelScale = 1.19f;
+        const double StartingGaitPhase = .24;
+        readonly Transform pivot;
+        readonly Transform spine, chest;
+        readonly PlayableGraph graph;
+        readonly AnimationMixerPlayable mixer;
+        readonly AnimationClipPlayable[] clips;
+        readonly AnimationClipPlayable wake;
+        readonly SkinnedMeshRenderer wakeFace;
+        readonly int wakeFaceSlot;
+        readonly MaterialPropertyBlock closedEyes;
+        bool eyesClosed;
+        readonly double[] times;
+        Motion current;
+        bool pickingUp;
+        double gaitPhase = StartingGaitPhase;
+        float breathPhase;
+        Quaternion facing = Quaternion.Euler(0, 106f, 0);
+
+        public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace)
+        {
+            var model = Resources.Load<GameObject>(ModelPath);
+            if (!model) throw new InvalidOperationException("Falta el modelo jugable de Nilo.");
+            pivot = new GameObject("Modelo de Nilo").transform;
+            pivot.SetParent(parent, false);
+            pivot.localScale = Vector3.one * ModelScale;
+            pivot.localRotation = facing;
+            var instance = Object.Instantiate(model, pivot);
+            instance.name = model.name;
+            var skeleton = instance.GetComponentsInChildren<Transform>();
+            spine = Array.Find(skeleton, bone => bone.name == "Columna");
+            chest = Array.Find(skeleton, bone => bone.name == "Pecho");
+            var animator = instance.GetComponent<Animator>();
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            if (wakeClip && sleepingFace)
+            {
+                wakeFace = Array.Find(instance.GetComponentsInChildren<SkinnedMeshRenderer>(),
+                    renderer => renderer.name == "Nilo");
+                if (wakeFace)
+                {
+                    wakeFaceSlot = Array.FindIndex(wakeFace.sharedMaterials, material => material && material.name == "NiloBody");
+                    if (wakeFaceSlot >= 0)
+                    {
+                        closedEyes = new MaterialPropertyBlock();
+                        closedEyes.SetTexture("_MainTex", sleepingFace);
+                    }
+                }
+            }
+
+            string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp" };
+            var imported = Resources.LoadAll<AnimationClip>(ModelPath);
+            var motions = new AnimationClip[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                motions[i] = Array.Find(imported, clip => clip.name == names[i]);
+                if (!motions[i]) throw new InvalidOperationException("Falta la animación de Nilo " + names[i]);
+            }
+
+            graph = PlayableGraph.Create("Animación de Nilo");
+            graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
+            mixer = AnimationMixerPlayable.Create(graph, motions.Length + (wakeClip ? 1 : 0));
+            clips = new AnimationClipPlayable[motions.Length];
+            times = new double[motions.Length];
+            for (int i = 0; i < motions.Length; i++)
+            {
+                clips[i] = AnimationClipPlayable.Create(graph, motions[i]);
+                clips[i].SetApplyFootIK(false);
+                clips[i].SetSpeed(0d);
+                graph.Connect(clips[i], 0, mixer, i);
+            }
+            if (wakeClip)
+            {
+                wake = AnimationClipPlayable.Create(graph, wakeClip);
+                wake.SetApplyFootIK(false);
+                wake.SetSpeed(0d);
+                graph.Connect(wake, 0, mixer, clips.Length);
+            }
+            var output = AnimationPlayableOutput.Create(graph, "Nilo", animator);
+            output.SetSourcePlayable(mixer);
+            mixer.SetInputWeight((int)Motion.Idle, 1f);
+            graph.Play();
+            graph.Evaluate(0);
+        }
+
+        public void SampleWake(float seconds)
+        {
+            bool closed = seconds < 1.10f;
+            if (closedEyes != null && eyesClosed != closed)
+            {
+                wakeFace.SetPropertyBlock(closed ? closedEyes : null, wakeFaceSlot);
+                eyesClosed = closed;
+            }
+            SetPoseInput(clips.Length);
+            wake.SetTime(seconds);
+            graph.Evaluate(0f);
+        }
+
+        public void FinishWake()
+        {
+            SetPoseInput((int)Motion.Idle);
+            clips[(int)Motion.Idle].SetTime(0d);
+            graph.Evaluate(0f);
+        }
+
+        void SetPoseInput(int index)
+        {
+            for (int i = 0; i < mixer.GetInputCount(); i++)
+                mixer.SetInputWeight(i, i == index ? 1f : 0f);
+        }
+
+        public void PickUp(Vector3 toward)
+        {
+            LookToward(toward);
+            pickingUp = true;
+            times[(int)Motion.PickUp] = 0d;
+        }
+
+        public void Reset()
+        {
+            pickingUp = false;
+            gaitPhase = StartingGaitPhase;
+        }
+
+        public bool Update(Vector2 input, Vector3 displacement, bool grounded, bool quiet, bool sprint, bool hidden, float dt)
+        {
+            float distance = displacement.magnitude;
+            bool moving = dt > 0 && distance / dt > .10f;
+            if (moving)
+                LookToward(displacement / dt);
+            else if (input.sqrMagnitude > .015f)
+                LookToward(new Vector3(input.x, 0f, input.y * .71f));
+            pivot.localRotation = Quaternion.Slerp(pivot.localRotation, facing, 1f - Mathf.Exp(-13f * dt));
+            float height = hidden ? .80f : quiet ? .93f : 1f;
+            Vector3 scale = pivot.localScale;
+            scale.y = Mathf.Lerp(scale.y, ModelScale * height, 1f - Mathf.Exp(-14f * dt));
+            pivot.localScale = scale;
+
+            int pickupIndex = (int)Motion.PickUp;
+            if (!grounded || moving || quiet || hidden || times[pickupIndex] >= clips[pickupIndex].GetAnimationClip().length)
+                pickingUp = false;
+
+            Motion next;
+            if (hidden) next = Motion.Crouch;
+            else if (!grounded) next = Motion.Air;
+            else if (quiet) next = moving ? Motion.Sneak : Motion.Crouch;
+            else if (pickingUp) next = Motion.PickUp;
+            else if (moving) next = sprint ? Motion.Run : Motion.Walk;
+            else next = Motion.Idle;
+
+            if (next != current)
+            {
+                if (next == Motion.Crouch || next == Motion.PickUp || next == Motion.Air)
+                    times[(int)next] = 0d;
+                current = next;
+            }
+
+            double cycleDistance = GaitDistance(current);
+            bool step = false;
+            if (cycleDistance > 0)
+            {
+                // The Blender clips move a planted ankle back by this distance per cycle.
+                // Advancing by actual travel keeps that ankle over the same spot on the ground.
+                double nextPhase = gaitPhase + distance / (cycleDistance * ModelScale);
+                step = Math.Floor(nextPhase * 2) != Math.Floor(gaitPhase * 2);
+                gaitPhase = nextPhase % 1;
+            }
+
+            float blend = 1f - Mathf.Exp(-17f * dt);
+            for (int i = 0; i < clips.Length; i++)
+            {
+                var motion = (Motion)i;
+                float weight = Mathf.Lerp(mixer.GetInputWeight(i), current == motion ? 1f : 0f, blend);
+                mixer.SetInputWeight(i, weight);
+                if (weight < .0001f) continue;
+
+                double length = clips[i].GetAnimationClip().length;
+                if (GaitDistance(motion) > 0)
+                    times[i] = gaitPhase * length;
+                else if (motion == Motion.Crouch || motion == Motion.PickUp)
+                    times[i] = Math.Min(times[i] + dt * (motion == Motion.Crouch ? 2.6f : 1f), length);
+                else
+                    times[i] = (times[i] + dt) % length;
+                clips[i].SetTime(times[i]);
+            }
+            graph.Evaluate(0f);
+            ApplyBreathing(dt);
+            return step;
+        }
+
+        void ApplyBreathing(float dt)
+        {
+            if (dt <= 0f) return;
+            breathPhase = Mathf.Repeat(breathPhase + dt / 3.5f, 1f);
+            float locomotion = mixer.GetInputWeight((int)Motion.Walk) + mixer.GetInputWeight((int)Motion.Run);
+            if (locomotion < .0001f || !spine || !chest) return;
+
+            // Sample a separate clock so the chest does not reset with each stride.
+            float breath = Mathf.Sin(2f * Mathf.PI * breathPhase) * locomotion;
+            Vector3 sideways = pivot.right;
+            spine.rotation = Quaternion.AngleAxis(.38f * breath, sideways) * spine.rotation;
+            chest.rotation = Quaternion.AngleAxis(.67f * breath, sideways) * chest.rotation;
+        }
+
+        static double GaitDistance(Motion motion) => motion switch
+        {
+            Motion.Walk => .64,
+            Motion.Run => .95,
+            Motion.Sneak => .47,
+            _ => 0
+        };
+
+        void LookToward(Vector3 toward)
+        {
+            toward.y = 0;
+            if (toward.sqrMagnitude > .0025f)
+                facing = Quaternion.LookRotation(toward);
+        }
+
+        public void Dispose()
+        {
+            if (graph.IsValid()) graph.Destroy();
+        }
+    }
+}
+

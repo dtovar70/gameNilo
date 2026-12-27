@@ -1,0 +1,190 @@
+using System;
+using UnityEngine;
+
+namespace GameTwo
+{
+    internal sealed class LaundryDoll : IDisposable
+    {
+        public readonly Transform Root;
+        public CharacterController Controller { get; }
+        public Vector3 Position => Root.position;
+        public bool Grounded => Controller.isGrounded;
+
+        readonly NiloVisual visual;
+        float rise;
+        Vector3 strideVelocity;
+
+        public LaundryDoll(Transform parent, AnimationClip wakeClip = null, Texture2D sleepingFace = null)
+        {
+            Root = new GameObject("Nilo").transform;
+            Root.SetParent(parent, false);
+            Root.gameObject.layer = 2;
+            Controller = Root.gameObject.AddComponent<CharacterController>();
+            Controller.radius = 0.22f;
+            Controller.height = 1.22f;
+            Controller.center = Vector3.up * 0.61f;
+            Controller.stepOffset = 0.23f;
+            Controller.minMoveDistance = 0f;
+            visual = new NiloVisual(Root, wakeClip, sleepingFace);
+        }
+
+        public void Teleport(Vector3 point)
+        {
+            Controller.enabled = false;
+            Root.position = point;
+            Controller.enabled = true;
+            rise = 0;
+            strideVelocity = Vector3.zero;
+            visual.Reset();
+        }
+
+        public void PickUp(Vector3 point) => visual.PickUp(point - Position);
+        public void SampleWake(float seconds) => visual.SampleWake(seconds);
+        public void FinishWake() => visual.FinishWake();
+
+        public bool Move(Vector2 input, bool jump, bool quiet, bool sprint, bool hidden, float dt)
+        {
+            float height = hidden ? .73f : quiet ? .85f : 1.22f;
+            if (!Mathf.Approximately(Controller.height, height))
+            {
+                Controller.height = height;
+                Controller.center = Vector3.up * (height * .5f);
+            }
+            if (Grounded && rise < 0f) rise = -2f;
+            if (jump && Grounded && !hidden && !quiet) rise = 6.45f;
+            rise = Mathf.Max(rise - 17.5f * dt, -17f);
+            bool walking = Grounded && rise <= 0f && !quiet && !sprint && !hidden;
+            float speed = hidden ? 0f : quiet ? .92f : sprint ? 3.32f : walking ? 1.37f : 2.18f;
+            Vector3 target = new Vector3(input.x, 0f, input.y * .71f) * speed;
+            float acceleration = input.sqrMagnitude > .001f ? 13.5f : 18.5f;
+            strideVelocity = walking ? Vector3.MoveTowards(strideVelocity, target, acceleration * dt) : target;
+            Vector3 displacement = (strideVelocity + Vector3.up * rise) * dt;
+            Vector3 start = Position;
+            displacement.z = Mathf.Clamp(start.z + displacement.z, -2.25f, 2.25f) - start.z;
+            Controller.Move(displacement);
+
+            Vector3 moved = Position - start;
+            moved.y = 0f;
+            return visual.Update(input, moved, Grounded, quiet, sprint, hidden, dt);
+        }
+
+        public void Dispose() => visual.Dispose();
+    }
+
+    internal sealed class LaundryWarden
+    {
+        public enum Mood { Patrol, Check, Chase }
+        public Mood State { get; private set; }
+        public Vector3 Position => root.position;
+        readonly Transform root, head;
+        readonly Transform[] legs = new Transform[3];
+        readonly Light eye;
+        Vector3 target;
+        float timer, stride, arrive;
+        bool forward = true;
+        const float Start = 28.6f, End = 46.1f;
+
+        public LaundryWarden(Transform parent, LaundrySet set)
+        {
+            root = set.Pivot(parent, "Vigilante de calderas", Vector3.zero);
+            Material mask = set.Clay("Esmalte hueso", new Color32(146, 142, 121, 255), .31f);
+            Material hide = set.Clay("Hule ennegrecido", new Color32(52, 61, 57, 255), .17f);
+            set.Form(root, "Caldera", PrimitiveType.Capsule, new Vector3(0, 1.32f, 0),
+                new Vector3(.94f, .87f, .75f), hide);
+            set.Form(root, "Coraza", PrimitiveType.Cube, new Vector3(.18f, 1.42f, 0),
+                new Vector3(.65f, .63f, .79f), set.Iron);
+            set.Form(root, "Válvula dorsal", PrimitiveType.Cylinder, new Vector3(-.26f, 2.04f, 0),
+                new Vector3(.31f, .19f, .33f), set.Brass);
+            head = set.Pivot(root, "Cabezal", new Vector3(.3f, 1.93f, 0f));
+            set.Form(head, "Máscara esmaltada", PrimitiveType.Sphere, new Vector3(.12f, .14f, 0),
+                new Vector3(.53f, .57f, .65f), mask);
+            set.Form(head, "Visor de presión", PrimitiveType.Cylinder, new Vector3(.38f, .19f, 0),
+                new Vector3(.27f, .047f, .27f), set.Iron).Rotate(0, 0, 90);
+            set.Form(head, "Resplandor del visor", PrimitiveType.Sphere, new Vector3(.433f, .19f, 0),
+                new Vector3(.064f, .14f, .15f), set.Alert);
+            eye = set.Lamp(head, new Vector3(.46f, .19f, 0), new Color32(255, 126, 45, 255), 3.4f, 1.3f);
+            for (int i = 0; i < legs.Length; i++)
+            {
+                float lateral = (i - 1) * .39f;
+                legs[i] = set.Pivot(root, "Pata articulada " + (i + 1), new Vector3(i == 1 ? -.26f : .11f, .92f, lateral));
+                set.Form(legs[i], "Pistón", PrimitiveType.Capsule, new Vector3(0, -.28f, 0),
+                    new Vector3(.19f, .34f, .19f), set.Iron);
+                set.Form(legs[i], "Abrazadera", PrimitiveType.Sphere, new Vector3(0, -.37f, 0),
+                    Vector3.one * .23f, set.Brass);
+                set.Form(legs[i], "Zapata", PrimitiveType.Cube, new Vector3(.075f, -.86f, 0),
+                    new Vector3(.39f, .13f, .22f), hide);
+            }
+            Reset();
+        }
+
+        public void Reset()
+        {
+            root.position = new Vector3(41f, 0, -.68f);
+            root.rotation = Quaternion.identity;
+            State = Mood.Patrol;
+            forward = true;
+            timer = arrive = 0;
+            target = new Vector3(End, 0, -.65f);
+        }
+
+        public void Hear(Vector3 point, float radius)
+        {
+            if (State == Mood.Chase || point.x < Start - 2.4f || point.x > End + 1f ||
+                Vector3.Distance(point, Position) > radius) return;
+            target = Allowed(point);
+            timer = 3.2f;
+            State = Mood.Check;
+        }
+
+        public bool Advance(Vector3 player, bool hiding, bool quiet, float dt)
+        {
+            Vector3 toPlayer = player - Position;
+            float distance = toPlayer.magnitude;
+            bool seen = !hiding && player.x > Start - 2.1f && player.x < End + .5f &&
+                distance < (quiet ? 2.15f : 4.4f) && player.y < .95f &&
+                Vector3.Dot(root.right, toPlayer.normalized) > .32f &&
+                !Physics.Linecast(Position + Vector3.up * 1.45f, player + Vector3.up * .82f, 1);
+            if (seen)
+            {
+                State = Mood.Chase;
+                timer = 2.2f;
+                target = Allowed(player);
+            }
+            else if (State != Mood.Patrol && (timer -= dt) <= 0)
+            {
+                State = Mood.Patrol;
+                target = new Vector3(forward ? End : Start, 0, forward ? -.65f : .65f);
+            }
+
+            if (State == Mood.Patrol && (target - Position).sqrMagnitude < .045f)
+            {
+                arrive += dt;
+                if (arrive >= 0.9f)
+                {
+                    arrive = 0;
+                    forward = !forward;
+                    target = new Vector3(forward ? End : Start, 0, forward ? -.65f : .65f);
+                }
+            }
+            Vector3 offset = target - Position;
+            float speed = State == Mood.Chase ? 2.75f : State == Mood.Check ? 1.92f : 1.23f;
+            float stepping = Mathf.Min(speed * dt, offset.magnitude);
+            if (offset.sqrMagnitude > .002f)
+            {
+                Quaternion face = Quaternion.Euler(0, Mathf.Atan2(-offset.z, offset.x) * Mathf.Rad2Deg, 0);
+                root.rotation = Quaternion.Slerp(root.rotation, face, 1f - Mathf.Exp(-8f * dt));
+                root.position = Vector3.MoveTowards(Position, target, stepping);
+            }
+            stride += stepping * 6f;
+            float moving = stepping > .001f ? 1f : .12f;
+            for (int i = 0; i < legs.Length; i++)
+                legs[i].localRotation = Quaternion.Euler(0, 0, Mathf.Sin(stride + 2.0944f * i) * 23f * moving);
+            head.localRotation = Quaternion.Euler(0, Mathf.Sin(stride * .34f) * 8f, -Mathf.Sin(stride) * 4f);
+            eye.intensity = State == Mood.Chase ? 2.2f : State == Mood.Check ? 1.6f : .8f;
+            return !hiding && State == Mood.Chase && distance < .74f;
+        }
+
+        static Vector3 Allowed(Vector3 point) =>
+            new Vector3(Mathf.Clamp(point.x, Start, End), 0, Mathf.Clamp(point.z, -1.9f, 1.9f));
+    }
+}
