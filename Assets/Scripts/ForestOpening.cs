@@ -10,18 +10,34 @@ namespace GameTwo
         [SerializeField] Light playerLight;
         [SerializeField] Mesh leafMesh;
         [SerializeField] Material leafMaterial;
+        [SerializeField] Vector3[] bridgeLeafSources;
         [SerializeField] AnimationClip wakeClip;
         [SerializeField] Texture2D sleepingFace;
         [SerializeField] GameObject dreamFigure;
+        [SerializeField] ForestRiverCrossing riverCrossing;
+        [SerializeField] ForestClimb rockClimb;
         [SerializeField] bool simulateMobile;
 
         static readonly Vector3 Start = new Vector3(0f, .08f, -.15f);
+        const float PathLightLead = 1.65f;
+        static readonly int LeftBootContact = Shader.PropertyToID("_ForestLeftBoot");
+        static readonly int RightBootContact = Shader.PropertyToID("_ForestRightBoot");
         LaundryDoll doll;
         LaundryHud hud;
         ForestLeaves leaves;
         ForestPrologue prologue;
         Vector2 cameraOffset, cameraVelocity;
+        Vector3 sidePosition;
+        Quaternion sideRotation;
+        float sideField, cameraLift, cameraLiftVelocity, lookout, lookoutVelocity;
+        float wallView, wallViewVelocity;
+        float groundHeight, lightFloor, lightFloorVelocity;
         Vector3 lightOffset;
+        float lightLead, lightLeadVelocity, lightDepth, lightSide = 1f;
+        float climbBeam, climbBeamVelocity, pathSpotAngle, pathLightIntensity;
+        Light climbFill;
+        Transform leftBoot, rightBoot;
+        Vector4 leftPressure, rightPressure;
         bool paused;
         bool reloading;
         ShadowQuality previousShadows;
@@ -29,11 +45,42 @@ namespace GameTwo
 
         void Awake()
         {
-            doll = new LaundryDoll(transform, wakeClip, sleepingFace);
+            doll = new LaundryDoll(transform, wakeClip, sleepingFace, rockClimb ? rockClimb.Animation : null);
             doll.Teleport(Start);
-            if (playerLight) lightOffset = playerLight.transform.position - new Vector3(Start.x, 0f, Start.z);
+            if (rockClimb)
+            {
+                foreach (Transform bone in doll.Root.GetComponentsInChildren<Transform>(true))
+                {
+                    if (bone.name == "Pie.L") leftBoot = bone;
+                    if (bone.name == "Pie.R") rightBoot = bone;
+                }
+            }
+            sidePosition = view.transform.position;
+            sideRotation = view.transform.rotation;
+            sideField = view.fieldOfView;
+            if (playerLight)
+            {
+                pathSpotAngle = playerLight.spotAngle;
+                pathLightIntensity = playerLight.intensity;
+                lightOffset = playerLight.transform.position - new Vector3(Start.x, 0f, Start.z);
+                Vector3 beam = playerLight.transform.forward;
+                float distanceToGround = beam.y < -.01f ? lightOffset.y / -beam.y : 0f;
+                Vector3 floorOffset = lightOffset + beam * distanceToGround;
+                lightLead = floorOffset.x;
+                lightDepth = floorOffset.z;
+                if (rockClimb)
+                {
+                    climbFill = new GameObject("Reflejo tenue sobre Nilo").AddComponent<Light>();
+                    climbFill.transform.SetParent(transform, false);
+                    climbFill.type = LightType.Point;
+                    climbFill.color = new Color(.76f, .87f, 1f);
+                    climbFill.range = 1.65f;
+                    climbFill.shadows = LightShadows.None;
+                    climbFill.enabled = false;
+                }
+            }
             hud = new LaundryHud(Application.isMobilePlatform || simulateMobile);
-            leaves = new ForestLeaves(transform, leafMesh, leafMaterial);
+            leaves = new ForestLeaves(transform, leafMesh, leafMaterial, bridgeLeafSources);
             leaves.Prime(doll.Position);
             previousShadows = QualitySettings.shadows;
             previousFrameRate = Application.targetFrameRate;
@@ -71,7 +118,7 @@ namespace GameTwo
             if (paused) return;
             if (prologue != null)
             {
-                leaves.Advance(doll.Position, Time.deltaTime);
+                leaves.Advance(doll.Position, doll.Position.y, Time.deltaTime);
                 if (prologue.Advance(Time.deltaTime))
                 {
                     prologue.Dispose();
@@ -91,30 +138,133 @@ namespace GameTwo
 
         void Advance(Vector2 input, bool jump, bool quiet, bool run, float delta)
         {
-            doll.Move(input, jump, quiet, run, false, delta);
-            if (doll.Position.y < -4f) doll.Teleport(Start);
+            bool climbing = rockClimb && rockClimb.Advance(doll, input, jump, quiet, delta);
+            if (!climbing) doll.Move(input, jump, quiet, run, false, delta);
+            Vector3 safePosition = Start;
+            bool recovering = riverCrossing
+                ? riverCrossing.TryRecover(doll.Position, !climbing && doll.Grounded, Start, out safePosition)
+                : doll.Position.y < -4f;
+            if (recovering) doll.Teleport(safePosition);
             Vector3 position = doll.Position;
-            // Keep the pool on the ground when Nilo jumps.
-            if (playerLight) playerLight.transform.position = new Vector3(position.x, 0f, position.z) + lightOffset;
-            leaves.Advance(position, delta);
+            if (doll.Grounded || climbing || recovering) groundHeight = position.y;
+            bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;
+            UpdateGrassFoot(leftBoot, LeftBootContact, ref leftPressure, canPressGrass, delta);
+            UpdateGrassFoot(rightBoot, RightBootContact, ref rightPressure, canPressGrass, delta);
+            bool atWall = rockClimb && (rockClimb.Attached || rockClimb.CanGrab(doll));
+            wallView = recovering ? 0f : Mathf.SmoothDamp(wallView, atWall ? 1f : 0f, ref wallViewVelocity,
+                .44f, Mathf.Infinity, delta);
+            if (recovering) wallViewVelocity = 0f;
+            if (recovering)
+            {
+                lightFloor = groundHeight;
+                lightFloorVelocity = 0f;
+                climbBeam = climbBeamVelocity = 0f;
+            }
+            if (playerLight)
+            {
+                float facingSide = doll.Facing.x;
+                // Depth movement does not swing the beam into the backdrop.
+                if (Mathf.Abs(facingSide) > .20f) lightSide = Mathf.Sign(facingSide);
+                if (delta > 0f)
+                {
+                    lightLead = Mathf.SmoothDamp(lightLead, lightSide * PathLightLead, ref lightLeadVelocity,
+                        .24f, Mathf.Infinity, delta);
+                    lightOffset.x = Mathf.Lerp(lightOffset.x, 0f, 1f - Mathf.Exp(-6f * delta));
+                    lightFloor = Mathf.SmoothDamp(lightFloor, groundHeight, ref lightFloorVelocity,
+                        .20f, Mathf.Infinity, delta);
+                    climbBeam = Mathf.SmoothDamp(climbBeam, rockClimb && rockClimb.Attached ? 1f : 0f,
+                        ref climbBeamVelocity, .24f, Mathf.Infinity, delta);
+                }
+                Vector3 floor = new Vector3(position.x, lightFloor, position.z);
+                Vector3 origin = floor + Vector3.Lerp(lightOffset, new Vector3(-1.18f, 1.20f, -2.25f), wallView);
+                Vector3 routeAim = Vector3.Lerp(new Vector3(lightLead, 0f, lightDepth),
+                    new Vector3(.45f, 1.05f, 0f), wallView);
+                Vector3 aim = floor + Vector3.Lerp(routeAim, new Vector3(.36f, 1.27f, 0f), climbBeam);
+                playerLight.transform.SetPositionAndRotation(origin, Quaternion.LookRotation(aim - origin));
+                playerLight.spotAngle = Mathf.Lerp(pathSpotAngle, 65f, climbBeam);
+                playerLight.intensity = Mathf.Lerp(pathLightIntensity, pathLightIntensity * .50f, climbBeam);
+                if (climbFill)
+                {
+                    climbFill.transform.position = position + new Vector3(-.40f, .79f, -.60f);
+                    climbFill.intensity = .91f * climbBeam;
+                    climbFill.enabled = climbBeam > .015f;
+                }
+            }
+            leaves.Advance(position, groundHeight, delta);
             Vector3 travel = position - Start;
             Vector2 target = new Vector2(Mathf.Max(0f, travel.x - .40f), travel.z * .38f);
-            Vector2 offset = Vector2.SmoothDamp(cameraOffset, target, ref cameraVelocity, .48f,
-                Mathf.Infinity, delta);
-            Vector2 change = offset - cameraOffset;
-            view.transform.position += new Vector3(change.x, 0f, change.y);
-            cameraOffset = offset;
+            float targetLift = Mathf.Max(0f, groundHeight - .23f) * .87f;
+            float targetLookout = riverCrossing ? riverCrossing.ViewWeight(position.x) : 0f;
+            if (recovering)
+            {
+                cameraOffset = target;
+                cameraLift = targetLift;
+                lookout = targetLookout;
+                cameraVelocity = Vector2.zero;
+                cameraLiftVelocity = lookoutVelocity = 0f;
+            }
+            else if (delta > 0f)
+            {
+                cameraOffset = Vector2.SmoothDamp(cameraOffset, target, ref cameraVelocity, .48f, Mathf.Infinity, delta);
+                cameraLift = Mathf.SmoothDamp(cameraLift, targetLift, ref cameraLiftVelocity, .46f, Mathf.Infinity, delta);
+                lookout = Mathf.SmoothDamp(lookout, targetLookout, ref lookoutVelocity, .65f, Mathf.Infinity, delta);
+            }
+            float climb = riverCrossing ? riverCrossing.ClimbWeight(position.x) : 0f;
+            float reveal = riverCrossing ? riverCrossing.RevealWeight(position.x) : 0f;
+            float bridge = riverCrossing ? riverCrossing.BridgeWeight(position.x) : 0f;
+            Vector3 cameraPosition = sidePosition + new Vector3(cameraOffset.x + 1.9f * climb + 1.35f * reveal,
+                cameraLift + .64f * reveal, cameraOffset.y + 4.6f * climb - .65f * lookout);
+            Vector3 bridgePosition = new Vector3(Start.x + cameraOffset.x + .96f,
+                sidePosition.y + cameraLift + 2.55f, sidePosition.z - 4.4f + cameraOffset.y);
+            Quaternion approachRotation = sideRotation * Quaternion.Euler(16f * lookout + 2f * reveal, 0f, 0f);
+            Vector3 pathView = Vector3.Lerp(cameraPosition, bridgePosition, bridge);
+            Quaternion pathRotation = Quaternion.Slerp(approachRotation, Quaternion.Euler(32f, 0f, 0f), bridge);
+            Vector3 wallPosition = new Vector3(Start.x + cameraOffset.x - 3.28f, sidePosition.y + cameraLift * 1.14f - .22f,
+                sidePosition.z + cameraOffset.y + 1.12f);
+            Quaternion wallRotation = Quaternion.LookRotation(new Vector3(4.15f, .37f, 6.74f));
+            float upperView = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(48.8f, 54f, position.x));
+            Vector3 upperPosition = new Vector3(Start.x + cameraOffset.x - 2.05f,
+                sidePosition.y + cameraLift + 1.40f, sidePosition.z + cameraOffset.y - .90f);
+            view.transform.SetPositionAndRotation(Vector3.Lerp(Vector3.Lerp(pathView, wallPosition, wallView), upperPosition, upperView),
+                Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView), Quaternion.Euler(7f, 18f, 0f), upperView));
+            float pathField = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(sideField, 57f, climb), 48f, lookout), 62f, bridge);
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f, upperView);
+        }
+
+        static void UpdateGrassFoot(Transform boot, int property, ref Vector4 pressure, bool grounded, float delta)
+        {
+            if (!boot) return;
+            float target = 0f;
+            if (grounded && Physics.Raycast(boot.position + Vector3.up * .06f, Vector3.down,
+                out RaycastHit surface, .40f, 1, QueryTriggerInteraction.Ignore) && surface.normal.y > .55f)
+            {
+                // The imported foot bone sits about 17 cm above the sole at rest.
+                float ankleHeight = boot.position.y - surface.point.y;
+                target = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.165f, .22f, ankleHeight));
+                if (target > .24f)
+                {
+                    pressure.x = surface.point.x;
+                    pressure.y = surface.point.y;
+                    pressure.z = surface.point.z;
+                }
+            }
+            pressure.w = Mathf.MoveTowards(pressure.w, target, delta * (target > pressure.w ? 21f : 3.2f));
+            Shader.SetGlobalVector(property, pressure);
         }
 
         void OnGUI()
         {
             prologue?.DrawFade();
-            if (prologue == null || paused) hud?.DrawExploration(paused, wakeClip && dreamFigure);
+            if (prologue == null || paused)
+                hud?.DrawExploration(paused, wakeClip && dreamFigure, rockClimb && rockClimb.CanGrab(doll),
+                    rockClimb && rockClimb.Attached);
         }
 
         void OnDestroy()
         {
             prologue?.Dispose();
+            Shader.SetGlobalVector(LeftBootContact, Vector4.zero);
+            Shader.SetGlobalVector(RightBootContact, Vector4.zero);
             if (Application.isMobilePlatform)
             {
                 QualitySettings.shadows = previousShadows;
@@ -134,12 +284,14 @@ namespace GameTwo
             public float Age, Phase, Speed, Landed, Scale;
         }
 
-        readonly Leaf[] pool = new Leaf[24];
+        readonly Leaf[] pool = new Leaf[32];
         readonly System.Random random = new System.Random(1327);
+        readonly Vector3[] bridgeSources;
         float next = .65f;
 
-        public ForestLeaves(Transform parent, Mesh mesh, Material material)
+        public ForestLeaves(Transform parent, Mesh mesh, Material material, Vector3[] bridgeSources)
         {
+            this.bridgeSources = bridgeSources ?? System.Array.Empty<Vector3>();
             var group = new GameObject("Hojas que caen").transform;
             group.SetParent(parent, false);
             for (int i = 0; i < pool.Length; i++)
@@ -183,13 +335,36 @@ namespace GameTwo
             }
         }
 
-        public void Advance(Vector3 player, float delta)
+        bool FindBridgeSource(Vector3 player, out Vector3 source)
+        {
+            source = default;
+            if (bridgeSources.Length == 0 || player.y < 2.1f || player.y > 4.6f) return false;
+            int start = random.Next(bridgeSources.Length);
+            for (int i = 0; i < bridgeSources.Length; i++)
+            {
+                Vector3 branch = bridgeSources[(start + i) % bridgeSources.Length];
+                if (Mathf.Abs(branch.x - player.x) > 5.5f) continue;
+                source = branch + new Vector3(Range(-.24f, .24f), Range(-.04f, .17f), Range(-.23f, .23f));
+                return true;
+            }
+            return false;
+        }
+
+        public void Advance(Vector3 player, float floorHeight, float delta)
         {
             next -= delta;
             if (next <= 0f)
             {
-                Spawn(new Vector3(player.x + Range(-2.8f, 5.1f), Range(2.7f, 4.6f), Range(-1.55f, 6.2f)));
-                next = Range(.74f, 1.22f);
+                if (FindBridgeSource(player, out Vector3 source))
+                {
+                    Spawn(source);
+                    next = Range(.27f, .52f);
+                }
+                else
+                {
+                    Spawn(new Vector3(player.x + Range(-2.8f, 5.1f), floorHeight + Range(2.7f, 4.6f), Range(-1.55f, 6.2f)));
+                    next = Range(.74f, 1.22f);
+                }
             }
             foreach (Leaf leaf in pool)
             {
@@ -207,14 +382,16 @@ namespace GameTwo
                     leaf.Age * .21f + (Mathf.Sin(wave) - Mathf.Sin(leaf.Phase)) * .22f,
                     -leaf.Age * leaf.Speed + (Mathf.Cos(wave) - Mathf.Cos(leaf.Phase)) * .029f,
                     (Mathf.Sin(wave * .7f) - Mathf.Sin(leaf.Phase * .7f)) * .27f);
-                if (point.y < 1.4f && Physics.Raycast(new Vector3(point.x, 1.45f, point.z), Vector3.down,
-                    out RaycastHit hit, 2.1f, 1, QueryTriggerInteraction.Ignore) && point.y <= hit.point.y + .021f)
+                float previousY = leaf.Body.position.y;
+                Vector3 traceStart = new Vector3(point.x, previousY + .04f, point.z);
+                if (point.y <= previousY && Physics.Raycast(traceStart, Vector3.down,
+                    out RaycastHit hit, previousY - point.y + .063f, 1, QueryTriggerInteraction.Ignore))
                 {
                     leaf.Landed = delta;
                     leaf.Body.SetPositionAndRotation(hit.point + hit.normal * .018f,
                         Quaternion.FromToRotation(Vector3.up, hit.normal) * Quaternion.Euler(0f, wave * 32f, 0f));
                 }
-                else if (point.y < -2f) leaf.Body.gameObject.SetActive(false);
+                else if (leaf.Age > 18f) leaf.Body.gameObject.SetActive(false);
                 else leaf.Body.SetPositionAndRotation(point, Quaternion.Euler(39f * Mathf.Sin(wave),
                     wave * 38f, 45f * Mathf.Cos(wave * .77f)));
             }

@@ -8,6 +8,8 @@ Shader "Game 2/Bosque"
         _Ground ("Suelo", Range(0, 1)) = 0
         _LeafLight ("Luz dispersa", Range(0, 1)) = 0
         _Wind ("Viento", Range(0, 1)) = 0
+        _Waterline ("Nivel del agua", Float) = -13.3
+        _BarkAlongDepth ("Orientación de la veta", Range(0, 1)) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Caras", Float) = 2
     }
     SubShader
@@ -16,18 +18,34 @@ Shader "Game 2/Bosque"
         Cull [_Cull]
         CGPROGRAM
         #pragma target 3.0
-        #pragma shader_feature_local _ FOREST_BARK FOREST_GROUND
+        #pragma shader_feature_local _ FOREST_BARK FOREST_GROUND FOREST_ROCK FOREST_WET_STONE FOREST_BRIDGE_BARK FOREST_TREAD_GRASS
         #pragma surface surf Lambert vertex:sway addshadow
 
         fixed4 _Tint;
         half _Bark, _Ground, _LeafLight, _Wind;
+        float _Waterline, _BarkAlongDepth;
+        float4 _ForestLeftBoot, _ForestRightBoot;
 
         struct Input
         {
             float2 uv_MainTex;
             float3 worldPos;
+            float3 worldNormal;
+            float3 viewDir;
             fixed4 painted : COLOR;
         };
+
+        #if defined(FOREST_TREAD_GRASS)
+        float3 bendAtBoot(float3 world, float4 boot, float blade)
+        {
+            float2 away = world.xz - boot.xz;
+            float distance = length(away);
+            float press = (1 - smoothstep(.09, .49, distance)) *
+                (1 - smoothstep(.26, .62, abs(world.y - boot.y))) * boot.w * blade * blade;
+            float2 direction = away / max(distance, .045);
+            return float3(direction.x * .24, -.155, direction.y * .24) * press;
+        }
+        #endif
 
         void sway(inout appdata_full vertex)
         {
@@ -36,7 +54,11 @@ Shader "Game 2/Bosque"
             float weight = saturate(vertex.texcoord.y);
             float2 displacement = float2(sin(phase) * 0.066 + sin(phase * 2.07) * 0.017,
                 cos(phase * 0.71) * 0.036) * (_Wind * weight * weight);
-            vertex.vertex.xyz += mul((float3x3)unity_WorldToObject, float3(displacement.x, 0, displacement.y));
+            float3 change = float3(displacement.x, 0, displacement.y);
+            #if defined(FOREST_TREAD_GRASS)
+            change += bendAtBoot(position, _ForestLeftBoot, weight) + bendAtBoot(position, _ForestRightBoot, weight);
+            #endif
+            vertex.vertex.xyz += mul((float3x3)unity_WorldToObject, change);
         }
 
         half grain(float2 samplePosition)
@@ -56,6 +78,7 @@ Shader "Game 2/Bosque"
         void surf(Input IN, inout SurfaceOutput surface)
         {
             half3 paint = IN.painted.rgb * _Tint.rgb;
+            half wetShine = 0;
             #if defined(FOREST_BARK)
             float2 uv = IN.uv_MainTex;
             half drift = noise(float2(uv.x * 24, uv.y * 1.25));
@@ -69,6 +92,46 @@ Shader "Game 2/Bosque"
 
             paint *= lerp(1, bark, _Bark);
             paint = lerp(paint, paint * half3(.72, 1.24, .62), moss * _Bark);
+            #elif defined(FOREST_BRIDGE_BARK)
+            float3 wood = IN.worldPos;
+            float2 direction = lerp(float2(wood.x, wood.z + wood.y * .76),
+                float2(wood.z * .78 - wood.y * .43, wood.x * .90 + wood.y * .36), _BarkAlongDepth);
+            half knots = noise(direction * float2(.75, 2.3));
+            float across = direction.y + knots * .072 + sin(direction.x * 1.9 + direction.y * 2.7) * .022;
+            half fissures = noise(float2(direction.x * 1.65, across * 27));
+            half splits = (1 - smoothstep(.18, .48, fissures)) *
+                smoothstep(.28, .66, noise(float2(direction.x * 3.15, across * 5.7)));
+            half filaments = noise(float2(direction.x * 6.1, across * 76));
+            half moss = smoothstep(.44, .78, noise(wood.xz * 3.2 + knots * 1.57)) *
+                smoothstep(.2, .94, normalize(IN.worldNormal).y);
+            paint *= (.64 + .20 * knots + .19 * filaments) * (1 - .39 * splits);
+            paint = lerp(paint, paint * half3(.62, 1.22, .60), moss * .68);
+            wetShine = pow(1 - saturate(normalize(IN.viewDir).z), 3) * (.084 + .15 * filaments) * (1 - moss);
+            #elif defined(FOREST_ROCK)
+            float3 rock = IN.worldPos;
+            half structure = noise(float2(rock.x + rock.z * .76, rock.y * 1.3) * 3.4);
+            half fractures = noise(float2(rock.x - rock.z * .87, rock.y + structure * .24) * 8.2);
+            half pores = noise(float2(rock.x * .64 + rock.y, rock.z - rock.y * .31) * 26);
+            half seams = smoothstep(.63, .92, sin(rock.y * 27 + rock.z * 1.9 + structure * 6 + fractures));
+            half grit = noise(float2(rock.x + rock.z * .92, rock.y + rock.z * .31) * 51);
+            paint *= (.52 + .55 * structure + .28 * fractures + .33 * pores + .19 * grit) * (1 - .22 * seams);
+            half wetMoss = smoothstep(.52, .76, noise(rock.xz * 2.4 + structure)) * smoothstep(.36, .63, pores);
+            paint = lerp(paint, paint * half3(.69, 1.03, .67), wetMoss);
+            #elif defined(FOREST_WET_STONE)
+            float3 stone = IN.worldPos;
+            half grains = noise(stone.xz * 4.8 + stone.y * .73);
+            half mineral = noise(float2(stone.x + stone.z * .26, stone.y - stone.z * .74) * 14.1);
+            half polish = 1 - smoothstep(.13, 1.08, stone.y - _Waterline + (grains - .5) * .28);
+            paint *= (.70 + .29 * grains + .23 * mineral) * lerp(1, .74, polish);
+            wetShine = pow(1 - saturate(normalize(IN.viewDir).z), 3) * polish * (.45 + .55 * grains);
+            #elif defined(FOREST_TREAD_GRASS)
+            float2 blade = IN.uv_MainTex;
+            half vein = 1 - smoothstep(.015, .102, abs(blade.x - .5));
+            half fiber = noise(float2(blade.x * 16, blade.y * 7.5) + IN.worldPos.xz * 3.1);
+            half specks = noise(IN.worldPos.xz * 39 + blade.y * 4.3);
+            half mottled = noise(IN.worldPos.xz * 5.7);
+            paint *= .62 + .13 * vein + .19 * fiber + .15 * specks + .22 * mottled;
+            paint = lerp(paint * half3(.75, .89, .68), paint * half3(1.06, 1.04, .83), blade.y);
             #elif defined(FOREST_GROUND)
             float2 ground = IN.worldPos.xz;
             half clods = noise(ground * 5.4 + 3.1 * noise(ground * 1.95));
@@ -80,7 +143,7 @@ Shader "Game 2/Bosque"
             paint = lerp(paint, paint * half3(1.37, .98, .65), clods * _Ground * .51);
             #endif
             surface.Albedo = paint;
-            surface.Emission = paint * _LeafLight;
+            surface.Emission = paint * _LeafLight + wetShine * half3(.012, .029, .039);
             surface.Alpha = 1;
         }
         ENDCG

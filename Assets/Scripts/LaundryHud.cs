@@ -175,7 +175,7 @@ namespace GameTwo
             GUI.matrix = previous;
         }
 
-        public void DrawExploration(bool paused, bool canReplay)
+        public void DrawExploration(bool paused, bool canReplay, bool canClimb, bool climbing)
         {
             BeginDrawing();
             Banner(pause, "Ⅱ", ink);
@@ -188,7 +188,20 @@ namespace GameTwo
                 if (canReplay)
                     Banner(replayButton, Localize("Repetir apertura", "Replay opening"), new Color32(42, 61, 68, 255));
             }
-            else if (touch) DrawTouchControls(false);
+            else
+            {
+                if (touch) DrawTouchControls(false, canClimb ? Localize("Trepar", "Climb") :
+                    climbing ? Localize("Soltar", "Let go") : null);
+                if (canClimb || climbing)
+                {
+                    string tip = climbing
+                        ? Localize("↑ Subir     ↓ Bajar", "↑ Climb up     ↓ Climb down")
+                        : touch ? Localize("Trepa por los salientes", "Climb the ledges")
+                            : Localize("↑ o Espacio para trepar", "↑ or Space to climb");
+                    Box(new Rect(320, 459, 320, 40), ink);
+                    Label(new Rect(320, 459, 320, 40), tip, centered);
+                }
+            }
             GUI.color = Color.white;
             GUI.matrix = previous;
         }
@@ -202,7 +215,7 @@ namespace GameTwo
                 new Vector3(layout.width / Width, layout.height / Height, 1));
         }
 
-        void DrawTouchControls(bool interactive)
+        void DrawTouchControls(bool interactive, string jumpLabel = null)
         {
             Disc(stick, new Color32(18, 28, 32, 160), true);
             Rect knob = new Rect(stick.center.x + analog.x * 44 - 24, stick.center.y - analog.y * 44 - 24, 48, 48);
@@ -213,7 +226,7 @@ namespace GameTwo
                 Label(use, Localize("Usar", "Use"), centered);
             }
             Disc(jump, new Color32(25, 39, 43, 219), true);
-            Label(jump, Localize("Saltar", "Jump"), centered);
+            Label(jump, jumpLabel ?? Localize("Saltar", "Jump"), centered);
             string stealth = Localize("Sigilo", "Sneak");
             Banner(quiet, Quiet ? stealth + " ✓" : stealth, Quiet ? new Color32(68, 100, 85, 235) : ink);
         }

@@ -8,10 +8,11 @@ namespace GameTwo
 {
     internal sealed class NiloVisual : IDisposable
     {
-        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp }
+        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp, Land }
 
         const string ModelPath = "Nilo/Nilo";
         const float ModelScale = 1.19f;
+        const float LandingPlantTime = .11f;
         const double StartingGaitPhase = .24;
         readonly Transform pivot;
         readonly Transform spine, chest;
@@ -19,6 +20,8 @@ namespace GameTwo
         readonly AnimationMixerPlayable mixer;
         readonly AnimationClipPlayable[] clips;
         readonly AnimationClipPlayable wake;
+        readonly AnimationClipPlayable climb;
+        readonly int climbInput;
         readonly SkinnedMeshRenderer wakeFace;
         readonly int wakeFaceSlot;
         readonly MaterialPropertyBlock closedEyes;
@@ -29,8 +32,14 @@ namespace GameTwo
         double gaitPhase = StartingGaitPhase;
         float breathPhase;
         Quaternion facing = Quaternion.Euler(0, 106f, 0);
+        public Vector3 Facing => facing * Vector3.forward;
+        public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
-        public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace)
+        Quaternion climbEntryFacing;
+        float climbEntryHeight;
+        readonly float[] climbEntryWeights;
+
+        public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
         {
             var model = Resources.Load<GameObject>(ModelPath);
             if (!model) throw new InvalidOperationException("Falta el modelo jugable de Nilo.");
@@ -61,18 +70,24 @@ namespace GameTwo
                 }
             }
 
-            string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp" };
+            string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp", "Land" };
             var imported = Resources.LoadAll<AnimationClip>(ModelPath);
             var motions = new AnimationClip[names.Length];
             for (int i = 0; i < names.Length; i++)
             {
-                motions[i] = Array.Find(imported, clip => clip.name == names[i]);
+                motions[i] = (Motion)i switch
+                {
+                    Motion.Air => Resources.Load<AnimationClip>("Nilo/Salto"),
+                    Motion.Land => Resources.Load<AnimationClip>("Nilo/Aterrizaje"),
+                    _ => Array.Find(imported, clip => clip.name == names[i])
+                };
                 if (!motions[i]) throw new InvalidOperationException("Falta la animación de Nilo " + names[i]);
             }
 
             graph = PlayableGraph.Create("Animación de Nilo");
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
-            mixer = AnimationMixerPlayable.Create(graph, motions.Length + (wakeClip ? 1 : 0));
+            climbInput = motions.Length + (wakeClip ? 1 : 0);
+            mixer = AnimationMixerPlayable.Create(graph, climbInput + (climbClip ? 1 : 0));
             clips = new AnimationClipPlayable[motions.Length];
             times = new double[motions.Length];
             for (int i = 0; i < motions.Length; i++)
@@ -88,6 +103,14 @@ namespace GameTwo
                 wake.SetApplyFootIK(false);
                 wake.SetSpeed(0d);
                 graph.Connect(wake, 0, mixer, clips.Length);
+            }
+            if (climbClip)
+            {
+                climb = AnimationClipPlayable.Create(graph, climbClip);
+                climb.SetApplyFootIK(false);
+                climb.SetSpeed(0d);
+                graph.Connect(climb, 0, mixer, climbInput);
+                climbEntryWeights = new float[clips.Length];
             }
             var output = AnimationPlayableOutput.Create(graph, "Nilo", animator);
             output.SetSourcePlayable(mixer);
@@ -116,6 +139,24 @@ namespace GameTwo
             graph.Evaluate(0f);
         }
 
+        public void BeginClimb()
+        {
+            climbEntryFacing = pivot.localRotation;
+            climbEntryHeight = pivot.localScale.y;
+            for (int i = 0; i < clips.Length; i++) climbEntryWeights[i] = mixer.GetInputWeight(i);
+        }
+
+        public void SampleClimb(float seconds, float blend)
+        {
+            facing = Quaternion.Euler(0f, 90f, 0f);
+            pivot.localRotation = Quaternion.Slerp(climbEntryFacing, facing, blend);
+            pivot.localScale = new Vector3(ModelScale, Mathf.Lerp(climbEntryHeight, ModelScale, blend), ModelScale);
+            for (int i = 0; i < clips.Length; i++) mixer.SetInputWeight(i, climbEntryWeights[i] * (1f - blend));
+            mixer.SetInputWeight(climbInput, blend);
+            climb.SetTime(seconds);
+            graph.Evaluate(0f);
+        }
+
         void SetPoseInput(int index)
         {
             for (int i = 0; i < mixer.GetInputCount(); i++)
@@ -133,9 +174,11 @@ namespace GameTwo
         {
             pickingUp = false;
             gaitPhase = StartingGaitPhase;
+            if (current == Motion.Land) current = Motion.Idle;
         }
 
-        public bool Update(Vector2 input, Vector3 displacement, bool grounded, bool quiet, bool sprint, bool hidden, float dt)
+        public bool Update(Vector2 input, Vector3 displacement, bool grounded, bool landed, float airPhase,
+            bool quiet, bool sprint, bool hidden, float dt)
         {
             float distance = displacement.magnitude;
             bool moving = dt > 0 && distance / dt > .10f;
@@ -156,14 +199,19 @@ namespace GameTwo
             Motion next;
             if (hidden) next = Motion.Crouch;
             else if (!grounded) next = Motion.Air;
+            else if (landed || PlantingLanding || (current == Motion.Land && !moving &&
+                times[(int)Motion.Land] < clips[(int)Motion.Land].GetAnimationClip().length))
+                next = Motion.Land;
             else if (quiet) next = moving ? Motion.Sneak : Motion.Crouch;
             else if (pickingUp) next = Motion.PickUp;
             else if (moving) next = sprint ? Motion.Run : Motion.Walk;
             else next = Motion.Idle;
 
+            if (landed) gaitPhase = StartingGaitPhase;
+            bool steppingOutOfLanding = GaitDistance(next) > 0 && mixer.GetInputWeight((int)Motion.Land) > .03f;
             if (next != current)
             {
-                if (next == Motion.Crouch || next == Motion.PickUp || next == Motion.Air)
+                if (next == Motion.Crouch || next == Motion.PickUp || next == Motion.Land)
                     times[(int)next] = 0d;
                 current = next;
             }
@@ -179,7 +227,9 @@ namespace GameTwo
                 gaitPhase = nextPhase % 1;
             }
 
-            float blend = 1f - Mathf.Exp(-17f * dt);
+            float blendRate = steppingOutOfLanding ? 52f : current == Motion.Air || current == Motion.Land ? 30f : 17f;
+            float blend = 1f - Mathf.Exp(-blendRate * dt);
+            if (climb.IsValid()) mixer.SetInputWeight(climbInput, Mathf.Lerp(mixer.GetInputWeight(climbInput), 0f, blend));
             for (int i = 0; i < clips.Length; i++)
             {
                 var motion = (Motion)i;
@@ -190,7 +240,9 @@ namespace GameTwo
                 double length = clips[i].GetAnimationClip().length;
                 if (GaitDistance(motion) > 0)
                     times[i] = gaitPhase * length;
-                else if (motion == Motion.Crouch || motion == Motion.PickUp)
+                else if (motion == Motion.Air)
+                    times[i] = !grounded ? airPhase * length : landed ? length : times[i];
+                else if (motion == Motion.Crouch || motion == Motion.PickUp || motion == Motion.Land)
                     times[i] = Math.Min(times[i] + dt * (motion == Motion.Crouch ? 2.6f : 1f), length);
                 else
                     times[i] = (times[i] + dt) % length;

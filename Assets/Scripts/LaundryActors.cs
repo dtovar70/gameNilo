@@ -9,12 +9,16 @@ namespace GameTwo
         public CharacterController Controller { get; }
         public Vector3 Position => Root.position;
         public bool Grounded => Controller.isGrounded;
+        public Vector3 Facing => visual.Facing;
 
+        const float JumpSpeed = 6.45f;
         readonly NiloVisual visual;
         float rise;
         Vector3 strideVelocity;
+        bool landingJump;
 
-        public LaundryDoll(Transform parent, AnimationClip wakeClip = null, Texture2D sleepingFace = null)
+        public LaundryDoll(Transform parent, AnimationClip wakeClip = null, Texture2D sleepingFace = null,
+            AnimationClip climbClip = null)
         {
             Root = new GameObject("Nilo").transform;
             Root.SetParent(parent, false);
@@ -25,7 +29,7 @@ namespace GameTwo
             Controller.center = Vector3.up * 0.61f;
             Controller.stepOffset = 0.23f;
             Controller.minMoveDistance = 0f;
-            visual = new NiloVisual(Root, wakeClip, sleepingFace);
+            visual = new NiloVisual(Root, wakeClip, sleepingFace, climbClip);
         }
 
         public void Teleport(Vector3 point)
@@ -35,6 +39,7 @@ namespace GameTwo
             Controller.enabled = true;
             rise = 0;
             strideVelocity = Vector3.zero;
+            landingJump = false;
             visual.Reset();
         }
 
@@ -42,8 +47,23 @@ namespace GameTwo
         public void SampleWake(float seconds) => visual.SampleWake(seconds);
         public void FinishWake() => visual.FinishWake();
 
+        public void BeginClimb()
+        {
+            Controller.enabled = false;
+            visual.BeginClimb();
+        }
+
+        public void SampleClimb(Vector3 position, float seconds, float blend)
+        {
+            Root.position = position;
+            visual.SampleClimb(seconds, blend);
+        }
+
+        public void EndClimb(Vector3 position) => Teleport(position);
+
         public bool Move(Vector2 input, bool jump, bool quiet, bool sprint, bool hidden, float dt)
         {
+            bool wasGrounded = Grounded;
             float height = hidden ? .73f : quiet ? .85f : 1.22f;
             if (!Mathf.Approximately(Controller.height, height))
             {
@@ -51,21 +71,33 @@ namespace GameTwo
                 Controller.center = Vector3.up * (height * .5f);
             }
             if (Grounded && rise < 0f) rise = -2f;
-            if (jump && Grounded && !hidden && !quiet) rise = 6.45f;
+            bool planting = wasGrounded && visual.PlantingLanding;
+            if (planting) landingJump |= jump && !hidden && !quiet;
+            else
+            {
+                if ((jump || landingJump) && wasGrounded && !hidden && !quiet) rise = JumpSpeed;
+                landingJump = false;
+            }
             rise = Mathf.Max(rise - 17.5f * dt, -17f);
             bool walking = Grounded && rise <= 0f && !quiet && !sprint && !hidden;
             float speed = hidden ? 0f : quiet ? .92f : sprint ? 3.32f : walking ? 1.37f : 2.18f;
             Vector3 target = new Vector3(input.x, 0f, input.y * .71f) * speed;
             float acceleration = input.sqrMagnitude > .001f ? 13.5f : 18.5f;
             strideVelocity = walking ? Vector3.MoveTowards(strideVelocity, target, acceleration * dt) : target;
+            if (planting) strideVelocity = Vector3.zero;
             Vector3 displacement = (strideVelocity + Vector3.up * rise) * dt;
             Vector3 start = Position;
             displacement.z = Mathf.Clamp(start.z + displacement.z, -2.25f, 2.25f) - start.z;
             Controller.Move(displacement);
 
             Vector3 moved = Position - start;
+            bool grounded = Grounded;
+            bool landed = !wasGrounded && grounded && rise < -2.65f;
+            if (landed) strideVelocity = Vector3.zero;
+            float verticalSpeed = dt > 0f ? moved.y / dt : rise;
+            float airPhase = Mathf.InverseLerp(JumpSpeed, -JumpSpeed, verticalSpeed);
             moved.y = 0f;
-            return visual.Update(input, moved, Grounded, quiet, sprint, hidden, dt);
+            return visual.Update(input, moved, grounded, landed, airPhase, quiet, sprint, hidden, dt);
         }
 
         public void Dispose() => visual.Dispose();

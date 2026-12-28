@@ -15,10 +15,9 @@ namespace GameTwo
         readonly Light light;
         readonly LaundryDoll doll;
         readonly Transform figure;
-        readonly Transform figureHead;
-        readonly Quaternion headRest;
-        readonly MeshRenderer[] silhouette;
-        readonly MeshRenderer[] eyes;
+        readonly SamaraPhantom phantom;
+        readonly Renderer[] silhouette;
+        readonly Renderer[] eyes;
         readonly MaterialPropertyBlock mist = new MaterialPropertyBlock();
         readonly Pose sideView;
         readonly float sideField, lightStrength, wakeDuration;
@@ -34,10 +33,9 @@ namespace GameTwo
             this.doll = doll;
             this.wakeDuration = wakeDuration;
             figure = Object.Instantiate(figurePrefab, doll.Root.parent).transform;
-            figure.name = "Figura del sueño";
-            figureHead = figure.Find("Mirada");
-            headRest = figureHead ? figureHead.localRotation : Quaternion.identity;
-            var renderers = figure.GetComponentsInChildren<MeshRenderer>()
+            figure.name = "Samara en el sueño";
+            phantom = figure.GetComponent<SamaraPhantom>();
+            var renderers = figure.GetComponentsInChildren<Renderer>()
                 .Where(renderer => renderer.sharedMaterial && renderer.sharedMaterial.HasProperty(DreamVisibility));
             silhouette = renderers.Where(renderer => !renderer.sharedMaterial.IsKeywordEnabled("_DREAM_EYES")).ToArray();
             eyes = renderers.Where(renderer => renderer.sharedMaterial.IsKeywordEnabled("_DREAM_EYES")).ToArray();
@@ -86,17 +84,15 @@ namespace GameTwo
         {
             float driftTime = elapsed - .50f * Mathf.Max(0, elapsed - 3.38f) * Ease(3.38f, 4.08f, elapsed);
             float motion = Ease(.18f, DreamDuration, driftTime);
-            float drift = Mathf.Sin(elapsed * 2.15f) * .033f;
             figure.SetPositionAndRotation(
-                new Vector3(Mathf.Lerp(-3.64f, 4.16f, motion), .01f + drift, Mathf.Lerp(12.6f, 13.65f, motion)),
-                Quaternion.Euler(0, Mathf.Lerp(161f, 208f, motion), Mathf.Sin(elapsed * 1.7f) * 2.2f));
+                new Vector3(Mathf.Lerp(-3.64f, 4.16f, motion), .09f, Mathf.Lerp(12.6f, 13.65f, motion)),
+                Quaternion.Euler(0, Mathf.Lerp(166f, 200f, motion), 0f));
+            if (phantom) phantom.Sample(SamaraPhantom.Motion.Glide, elapsed);
             mist.SetFloat(FigureBaseY, figure.position.y);
             mist.SetFloat(DreamVisibility, 1f - Ease(3.02f, 3.93f, elapsed));
-            foreach (MeshRenderer surface in silhouette) surface.SetPropertyBlock(mist);
+            foreach (Renderer surface in silhouette) surface.SetPropertyBlock(mist);
             mist.SetFloat(DreamVisibility, 1f - Ease(3.16f, 4.01f, elapsed));
-            foreach (MeshRenderer eye in eyes) eye.SetPropertyBlock(mist);
-            if (figureHead)
-                figureHead.localRotation = Quaternion.Euler(0, 13f * Ease(.65f, 1.75f, elapsed), 0) * headRest;
+            foreach (Renderer eye in eyes) eye.SetPropertyBlock(mist);
             Vector3 position = new Vector3(Mathf.Lerp(-.94f, .09f, motion), 1.35f, -2.7f);
             Vector3 focus = new Vector3(Mathf.Lerp(-.34f, 2.45f, motion), 1.35f, 5.2f);
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(focus - position));
@@ -110,13 +106,13 @@ namespace GameTwo
             doll.SampleWake(seconds);
             Vector3 start = doll.Position;
             Vector3 overheadFocus = start + new Vector3(-.33f, .13f, -.02f);
-            Vector3 overheadPosition = overheadFocus + new Vector3(-.11f, 2.14f, -.15f);
+            Vector3 overheadPosition = overheadFocus + new Vector3(-.12f, 2.38f, -.17f);
             float slide = Ease(.85f, wakeDuration, seconds);
             float braceView = Ease(1.95f, 3.05f, seconds) * (1f - Ease(4.28f, wakeDuration, seconds));
-            Vector3 sideFocus = sideView.position + sideView.rotation * Vector3.forward * 8.3f;
+            Vector3 sideFocus = sideView.position + sideView.rotation * Vector3.forward * 9.15f;
             Vector3 position = Vector3.Lerp(overheadPosition, sideView.position, slide);
             Vector3 focus = Vector3.Lerp(overheadFocus, sideFocus, slide);
-            position = Vector3.Lerp(position, start + new Vector3(1.95f, 1.35f, .73f), braceView);
+            position = Vector3.Lerp(position, start + new Vector3(2.17f, 1.45f, .82f), braceView);
             focus = Vector3.Lerp(focus, start + new Vector3(.05f, .49f, 0f), braceView);
             camera.transform.SetPositionAndRotation(position, Quaternion.LookRotation(focus - position));
             camera.fieldOfView = Mathf.Lerp(36f, sideField, slide);
