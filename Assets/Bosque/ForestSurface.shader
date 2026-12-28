@@ -24,7 +24,7 @@ Shader "Game 2/Bosque"
         fixed4 _Tint;
         half _Bark, _Ground, _LeafLight, _Wind;
         float _Waterline, _BarkAlongDepth;
-        float4 _ForestLeftBoot, _ForestRightBoot;
+        float4 _ForestLeftBoot, _ForestRightBoot, _ForestLanternRest;
 
         struct Input
         {
@@ -57,6 +57,9 @@ Shader "Game 2/Bosque"
             float3 change = float3(displacement.x, 0, displacement.y);
             #if defined(FOREST_TREAD_GRASS)
             change += bendAtBoot(position, _ForestLeftBoot, weight) + bendAtBoot(position, _ForestRightBoot, weight);
+            float nearLamp = 1 - smoothstep(.18, .64, length(position.xz - _ForestLanternRest.xz));
+            float lampHeight = 1 - smoothstep(.30, .75, abs(position.y - _ForestLanternRest.y));
+            change.y -= .32 * nearLamp * lampHeight * _ForestLanternRest.w * weight;
             #endif
             vertex.vertex.xyz += mul((float3x3)unity_WorldToObject, change);
         }

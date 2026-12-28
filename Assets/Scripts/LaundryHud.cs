@@ -175,7 +175,8 @@ namespace GameTwo
             GUI.matrix = previous;
         }
 
-        public void DrawExploration(bool paused, bool canReplay, bool canClimb, bool climbing)
+        public void DrawExploration(bool paused, bool canReplay, bool canClimb, bool climbing, bool canTakeLantern,
+            bool canHide, bool canExitCover)
         {
             BeginDrawing();
             Banner(pause, "Ⅱ", ink);
@@ -190,11 +191,20 @@ namespace GameTwo
             }
             else
             {
-                if (touch) DrawTouchControls(false, canClimb ? Localize("Trepar", "Climb") :
-                    climbing ? Localize("Soltar", "Let go") : null);
-                if (canClimb || climbing)
+                string useLabel = canHide ? Localize("Ocultarse", "Hide") : canExitCover ? Localize("Salir", "Leave") : null;
+                if (touch) DrawTouchControls(canTakeLantern || canHide || canExitCover,
+                    canClimb ? Localize("Trepar", "Climb") : climbing ? Localize("Soltar", "Let go") : null, useLabel);
+                if (canTakeLantern || canClimb || climbing || canHide || canExitCover)
                 {
-                    string tip = climbing
+                    string tip = canHide
+                        ? (touch ? Localize("Escóndete entre las rocas", "Hide between the rocks") :
+                            Localize("E o ↑ · Esconderse", "E or ↑ · Hide"))
+                        : canExitCover
+                        ? (touch ? Localize("Salir del refugio", "Leave the shelter") : Localize("E o ↓ · Salir", "E or ↓ · Leave"))
+                        : canTakeLantern
+                        ? (touch ? Localize("Recoger farola", "Pick up lantern") :
+                            Localize("E o X · Recoger farola", "E or X · Pick up lantern"))
+                        : climbing
                         ? Localize("↑ Subir     ↓ Bajar", "↑ Climb up     ↓ Climb down")
                         : touch ? Localize("Trepa por los salientes", "Climb the ledges")
                             : Localize("↑ o Espacio para trepar", "↑ or Space to climb");
@@ -215,7 +225,7 @@ namespace GameTwo
                 new Vector3(layout.width / Width, layout.height / Height, 1));
         }
 
-        void DrawTouchControls(bool interactive, string jumpLabel = null)
+        void DrawTouchControls(bool interactive, string jumpLabel = null, string useLabel = null)
         {
             Disc(stick, new Color32(18, 28, 32, 160), true);
             Rect knob = new Rect(stick.center.x + analog.x * 44 - 24, stick.center.y - analog.y * 44 - 24, 48, 48);
@@ -223,7 +233,7 @@ namespace GameTwo
             if (interactive)
             {
                 Disc(use, new Color32(25, 39, 43, 219), true);
-                Label(use, Localize("Usar", "Use"), centered);
+                Label(use, useLabel ?? Localize("Usar", "Use"), centered);
             }
             Disc(jump, new Color32(25, 39, 43, 219), true);
             Label(jump, jumpLabel ?? Localize("Saltar", "Jump"), centered);

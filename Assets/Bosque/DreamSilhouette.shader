@@ -5,6 +5,7 @@ Shader "Game 2/Silueta entre la bruma"
         _Color ("Tono", Color) = (.020, .039, .063, 1)
         [PerRendererData] _FigureBaseY ("Altura de la figura", Float) = 0
         [PerRendererData] _DreamVisibility ("Visibilidad", Range(0, 1)) = 1
+        [PerRendererData] _ForestShadow ("Silueta del bosque alto", Range(0, 1)) = 0
         [Toggle(_DREAM_EYES)] _Eyes ("Ojos", Float) = 0
     }
 
@@ -26,6 +27,7 @@ Shader "Game 2/Silueta entre la bruma"
             fixed4 _Color;
             float _FigureBaseY;
             half _DreamVisibility;
+            half _ForestShadow;
 
             struct Varyings
             {
@@ -55,6 +57,14 @@ Shader "Game 2/Silueta entre la bruma"
                 float drift = _Time.y * .88;
                 float mist = .55 + .25 * sin(position.x * 11.2 + position.z * 6.5 + drift)
                     + .20 * sin(position.y * 16.3 - position.x * 8.1 - drift * .63);
+                if (_ForestShadow > .5)
+                {
+                    half shadow = _DreamVisibility;
+                    half breakup = smoothstep(.06, .51, shadow + (mist - .55) * .32);
+                    half opacity = shadow * breakup * lerp(.78, .96, smoothstep(.03, .77, height));
+                    half3 dark = lerp(_Color.rgb, unity_FogColor.rgb, (1 - shadow) * .62);
+                    return fixed4(dark, opacity);
+                }
                 float face = smoothstep(1.13, 1.30, height + mist * .036);
                 float body = lerp(.17, .41, smoothstep(.32, 1.10, height)) * lerp(.68, 1, mist);
                 half3 view = normalize(_WorldSpaceCameraPos - position);

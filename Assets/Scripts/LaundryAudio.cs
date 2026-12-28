@@ -48,7 +48,7 @@ namespace GameTwo
             return source;
         }
 
-        static AudioClip Grain(string name, float length, int seed, float cutoff, float volume, float resonance, bool loop = false)
+        internal static AudioClip Grain(string name, float length, int seed, float cutoff, float volume, float resonance, bool loop = false)
         {
             const int rate = 22050;
             var samples = new float[Mathf.CeilToInt(length * rate)];

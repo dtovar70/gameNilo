@@ -8,7 +8,8 @@ namespace GameTwo
 {
     internal sealed class NiloVisual : IDisposable
     {
-        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp, Land }
+        internal const int CharacterLayer = 8;
+        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp, Land, RaiseLantern, WalkLantern, RunLantern }
 
         const string ModelPath = "Nilo/Nilo";
         const float ModelScale = 1.19f;
@@ -29,14 +30,16 @@ namespace GameTwo
         readonly double[] times;
         Motion current;
         bool pickingUp;
+        bool carryingLantern;
         double gaitPhase = StartingGaitPhase;
         float breathPhase;
         Quaternion facing = Quaternion.Euler(0, 106f, 0);
         public Vector3 Facing => facing * Vector3.forward;
+        public Transform LanternGrip { get; }
+        public float LanternLiftDuration => clips[(int)Motion.RaiseLantern].GetAnimationClip().length;
         public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
         Quaternion climbEntryFacing;
-        float climbEntryHeight;
         readonly float[] climbEntryWeights;
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
@@ -49,9 +52,12 @@ namespace GameTwo
             pivot.localRotation = facing;
             var instance = Object.Instantiate(model, pivot);
             instance.name = model.name;
+            foreach (Renderer renderer in instance.GetComponentsInChildren<Renderer>(true))
+                renderer.gameObject.layer = CharacterLayer;
             var skeleton = instance.GetComponentsInChildren<Transform>();
             spine = Array.Find(skeleton, bone => bone.name == "Columna");
             chest = Array.Find(skeleton, bone => bone.name == "Pecho");
+            LanternGrip = Array.Find(skeleton, bone => bone.name == "Farola.Anclaje");
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -70,7 +76,8 @@ namespace GameTwo
                 }
             }
 
-            string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp", "Land" };
+            string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp", "Land",
+                "RaiseLantern", "WalkLantern", "RunLantern" };
             var imported = Resources.LoadAll<AnimationClip>(ModelPath);
             var motions = new AnimationClip[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -142,7 +149,6 @@ namespace GameTwo
         public void BeginClimb()
         {
             climbEntryFacing = pivot.localRotation;
-            climbEntryHeight = pivot.localScale.y;
             for (int i = 0; i < clips.Length; i++) climbEntryWeights[i] = mixer.GetInputWeight(i);
         }
 
@@ -150,7 +156,6 @@ namespace GameTwo
         {
             facing = Quaternion.Euler(0f, 90f, 0f);
             pivot.localRotation = Quaternion.Slerp(climbEntryFacing, facing, blend);
-            pivot.localScale = new Vector3(ModelScale, Mathf.Lerp(climbEntryHeight, ModelScale, blend), ModelScale);
             for (int i = 0; i < clips.Length; i++) mixer.SetInputWeight(i, climbEntryWeights[i] * (1f - blend));
             mixer.SetInputWeight(climbInput, blend);
             climb.SetTime(seconds);
@@ -170,28 +175,87 @@ namespace GameTwo
             times[(int)Motion.PickUp] = 0d;
         }
 
+        public void BeginLanternLift(Vector3 toward)
+        {
+            LookToward(toward);
+            current = Motion.RaiseLantern;
+            times[(int)current] = 0d;
+        }
+
+        public void SampleLanternLift(float seconds, float delta)
+        {
+            pivot.localRotation = Quaternion.Slerp(pivot.localRotation, facing, 1f - Mathf.Exp(-14f * delta));
+            int input = (int)Motion.RaiseLantern;
+            float blend = 1f - Mathf.Exp(-24f * delta);
+            for (int i = 0; i < mixer.GetInputCount(); i++)
+                mixer.SetInputWeight(i, Mathf.Lerp(mixer.GetInputWeight(i), i == input ? 1f : 0f, blend));
+            clips[input].SetTime(Mathf.Min(seconds, LanternLiftDuration));
+            graph.Evaluate(0f);
+        }
+
+        public void CarryLantern() => carryingLantern = true;
+
+        public void BeginKnockdown(Vector3 toward)
+        {
+            LookToward(toward);
+            current = Motion.Crouch;
+        }
+
+        public void SampleKnockdown(float seconds)
+        {
+            float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .53f, seconds));
+            pivot.localRotation = facing * Quaternion.Euler(0f, 0f, 87f * fall);
+            pivot.localPosition = -Facing * (fall * .17f) + Vector3.up * (.17f * fall);
+            SetPoseInput((int)Motion.Crouch);
+            clips[(int)Motion.Crouch].SetTime(.16f * fall);
+            graph.Evaluate(0f);
+        }
+
         public void Reset()
         {
             pickingUp = false;
             gaitPhase = StartingGaitPhase;
+            pivot.localPosition = Vector3.zero;
+            pivot.localRotation = facing;
             if (current == Motion.Land) current = Motion.Idle;
+        }
+
+        public bool HoldCrouched(Vector3 direction, float dt)
+        {
+            LookToward(direction);
+            Update(Vector2.zero, Vector3.zero, true, false, 0f, true, false, true, dt);
+            int crouch = (int)Motion.Crouch;
+            return times[crouch] >= clips[crouch].GetAnimationClip().length &&
+                Quaternion.Angle(pivot.localRotation, facing) < 7f;
+        }
+
+        public bool TurnCrouched(Vector3 direction, float dt)
+        {
+            LookToward(direction);
+            Quaternion before = pivot.localRotation;
+            pivot.localRotation = Quaternion.RotateTowards(before, facing, 380f * dt);
+            // Foot travel around the body during a turn drives the same stepping cycle as sneaking.
+            float arc = Quaternion.Angle(before, pivot.localRotation) * Mathf.Deg2Rad * .105f;
+            Animate(arc, true, false, 0f, true, false, false, dt);
+            return Quaternion.Angle(pivot.localRotation, facing) < 1f;
         }
 
         public bool Update(Vector2 input, Vector3 displacement, bool grounded, bool landed, float airPhase,
             bool quiet, bool sprint, bool hidden, float dt)
         {
             float distance = displacement.magnitude;
-            bool moving = dt > 0 && distance / dt > .10f;
-            if (moving)
+            if (dt > 0f && distance / dt > .10f)
                 LookToward(displacement / dt);
             else if (input.sqrMagnitude > .015f)
                 LookToward(new Vector3(input.x, 0f, input.y * .71f));
             pivot.localRotation = Quaternion.Slerp(pivot.localRotation, facing, 1f - Mathf.Exp(-13f * dt));
-            float height = hidden ? .80f : quiet ? .93f : 1f;
-            Vector3 scale = pivot.localScale;
-            scale.y = Mathf.Lerp(scale.y, ModelScale * height, 1f - Mathf.Exp(-14f * dt));
-            pivot.localScale = scale;
+            return Animate(distance, grounded, landed, airPhase, quiet, sprint, hidden, dt);
+        }
 
+        bool Animate(float distance, bool grounded, bool landed, float airPhase, bool quiet, bool sprint,
+            bool hidden, float dt)
+        {
+            bool moving = dt > 0f && distance / dt > .10f;
             int pickupIndex = (int)Motion.PickUp;
             if (!grounded || moving || quiet || hidden || times[pickupIndex] >= clips[pickupIndex].GetAnimationClip().length)
                 pickingUp = false;
@@ -204,14 +268,18 @@ namespace GameTwo
                 next = Motion.Land;
             else if (quiet) next = moving ? Motion.Sneak : Motion.Crouch;
             else if (pickingUp) next = Motion.PickUp;
-            else if (moving) next = sprint ? Motion.Run : Motion.Walk;
-            else next = Motion.Idle;
+            else if (moving) next = carryingLantern
+                ? (sprint ? Motion.RunLantern : Motion.WalkLantern)
+                : (sprint ? Motion.Run : Motion.Walk);
+            else next = carryingLantern ? Motion.RaiseLantern : Motion.Idle;
 
             if (landed) gaitPhase = StartingGaitPhase;
             bool steppingOutOfLanding = GaitDistance(next) > 0 && mixer.GetInputWeight((int)Motion.Land) > .03f;
             if (next != current)
             {
-                if (next == Motion.Crouch || next == Motion.PickUp || next == Motion.Land)
+                if (next == Motion.Crouch && current == Motion.Sneak)
+                    times[(int)next] = clips[(int)next].GetAnimationClip().length;
+                else if (next == Motion.Crouch || next == Motion.PickUp || next == Motion.Land)
                     times[(int)next] = 0d;
                 current = next;
             }
@@ -240,6 +308,8 @@ namespace GameTwo
                 double length = clips[i].GetAnimationClip().length;
                 if (GaitDistance(motion) > 0)
                     times[i] = gaitPhase * length;
+                else if (motion == Motion.RaiseLantern)
+                    times[i] = length;
                 else if (motion == Motion.Air)
                     times[i] = !grounded ? airPhase * length : landed ? length : times[i];
                 else if (motion == Motion.Crouch || motion == Motion.PickUp || motion == Motion.Land)
@@ -257,7 +327,8 @@ namespace GameTwo
         {
             if (dt <= 0f) return;
             breathPhase = Mathf.Repeat(breathPhase + dt / 3.5f, 1f);
-            float locomotion = mixer.GetInputWeight((int)Motion.Walk) + mixer.GetInputWeight((int)Motion.Run);
+            float locomotion = mixer.GetInputWeight((int)Motion.Walk) + mixer.GetInputWeight((int)Motion.Run) +
+                mixer.GetInputWeight((int)Motion.WalkLantern) + mixer.GetInputWeight((int)Motion.RunLantern);
             if (locomotion < .0001f || !spine || !chest) return;
 
             // Sample a separate clock so the chest does not reset with each stride.
@@ -269,8 +340,8 @@ namespace GameTwo
 
         static double GaitDistance(Motion motion) => motion switch
         {
-            Motion.Walk => .64,
-            Motion.Run => .95,
+            Motion.Walk or Motion.WalkLantern => .64,
+            Motion.Run or Motion.RunLantern => .95,
             Motion.Sneak => .47,
             _ => 0
         };

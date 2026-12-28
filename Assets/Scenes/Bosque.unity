@@ -165,6 +165,7 @@ MonoBehaviour:
   dreamFigure: {fileID: 1825913681667073654, guid: 40c2c71aa7d69704cbede85d4b90d22b, type: 3}
   riverCrossing: {fileID: 1379217374}
   rockClimb: {fileID: 1379217373}
+  lumberjack: {fileID: 1942012303}
   simulateMobile: 0
 --- !u!4 &234833999
 Transform:
@@ -496,7 +497,7 @@ Transform:
   m_GameObject: {fileID: 1272199282}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 76.6, y: 7.7, z: 0}
+  m_LocalPosition: {x: 115.60, y: 7.7, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -9938,6 +9939,56 @@ Transform:
   m_Children: []
   m_Father: {fileID: 1278748346}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1528054499
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1528054501}
+  - component: {fileID: 1528054500}
+  m_Layer: 0
+  m_Name: "Secuencia \xB7 Huida de Samara"
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1528054500
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1528054499}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a60072686d543be44b6ef7420ee437af, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::GameTwo.SamaraFlight
+  opening: {fileID: 234833998}
+  view: {fileID: 473765259}
+  figure: {fileID: 1825913681667073654, guid: 40c2c71aa7d69704cbede85d4b90d22b, type: 3}
+  idle: {fileID: -3042448978907599019, guid: 3ff47e773fe14804e84b6aee1791deb8, type: 3}
+  run: {fileID: 5809464279037664730, guid: 3ff47e773fe14804e84b6aee1791deb8, type: 3}
+  entrance: 67.6
+--- !u!4 &1528054501
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1528054499}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1605754741
 GameObject:
   m_ObjectHideFlags: 0
@@ -10059,6 +10110,97 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1874052867}
   m_Mesh: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &1942012301
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1942012302}
+  - component: {fileID: 1942012303}
+  m_Layer: 0
+  m_Name: Encuentro del leñador
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1942012302
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1942012301}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 109.80, y: 8.1, z: 0.62}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1942012303
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1942012301}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b9bc802a0c154f80ab9e60103a936e74, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::GameTwo.LumberjackEncounter
+  samara: {fileID: 1528054500}
+  refuge: {fileID: 1942012315}
+  lookout: 98.60
+--- !u!1 &1942012313
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1942012314}
+  - component: {fileID: 1942012315}
+  m_Layer: 0
+  m_Name: Refugio entre las peñas
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1942012314
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1942012313}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 74.15, y: 8.06, z: 1.34}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1942012315
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1942012313}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1bb12fddd78243c480f01de2af7b29a8, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::GameTwo.ForestRefuge
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -10067,3 +10209,6 @@ SceneRoots:
   - {fileID: 234833999}
   - {fileID: 473765260}
   - {fileID: 1278748344}
+  - {fileID: 1528054501}
+  - {fileID: 1942012302}
+  - {fileID: 1942012314}

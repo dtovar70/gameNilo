@@ -16,6 +16,7 @@ namespace GameTwo
         [SerializeField] GameObject dreamFigure;
         [SerializeField] ForestRiverCrossing riverCrossing;
         [SerializeField] ForestClimb rockClimb;
+        [SerializeField] LumberjackEncounter lumberjack;
         [SerializeField] bool simulateMobile;
 
         static readonly Vector3 Start = new Vector3(0f, .08f, -.15f);
@@ -31,6 +32,7 @@ namespace GameTwo
         Quaternion sideRotation;
         float sideField, cameraLift, cameraLiftVelocity, lookout, lookoutVelocity;
         float wallView, wallViewVelocity;
+        float refugeView, refugeViewVelocity;
         float groundHeight, lightFloor, lightFloorVelocity;
         Vector3 lightOffset;
         float lightLead, lightLeadVelocity, lightDepth, lightSide = 1f;
@@ -42,6 +44,9 @@ namespace GameTwo
         bool reloading;
         ShadowQuality previousShadows;
         int previousFrameRate;
+
+        internal bool CanAdvanceWorld => !paused && !reloading && prologue == null;
+        internal Vector3 PlayerPosition => doll.Position;
 
         void Awake()
         {
@@ -103,7 +108,8 @@ namespace GameTwo
         {
             if (reloading) return;
             bool canReplay = wakeClip && dreamFigure;
-            hud.Read(paused, false, canReplay, prologue == null);
+            hud.Read(paused, lumberjack && (lumberjack.CanTake(doll) || lumberjack.CanHide(doll) || lumberjack.CanExit),
+                canReplay, prologue == null);
             if (hud.Replay)
             {
                 ReplayOpening();
@@ -126,7 +132,7 @@ namespace GameTwo
                 }
                 return;
             }
-            Advance(hud.Motion, hud.Jump, hud.Quiet, hud.Run, Time.deltaTime);
+            Advance(hud.Motion, hud.Jump, hud.Quiet, hud.Run, hud.Action, Time.deltaTime);
         }
 
         void ReplayOpening()
@@ -136,15 +142,26 @@ namespace GameTwo
             reloading = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single) != null;
         }
 
-        void Advance(Vector2 input, bool jump, bool quiet, bool run, float delta)
+        void Advance(Vector2 input, bool jump, bool quiet, bool run, bool use, float delta)
         {
+            bool wasGrounded = doll.Grounded;
             bool climbing = rockClimb && rockClimb.Advance(doll, input, jump, quiet, delta);
-            if (!climbing) doll.Move(input, jump, quiet, run, false, delta);
+            bool step = !climbing && !(lumberjack && lumberjack.BlocksMovement) && doll.Move(input, jump, quiet, run, false, delta);
             Vector3 safePosition = Start;
             bool recovering = riverCrossing
                 ? riverCrossing.TryRecover(doll.Position, !climbing && doll.Grounded, Start, out safePosition)
                 : doll.Position.y < -4f;
             if (recovering) doll.Teleport(safePosition);
+            if (lumberjack)
+            {
+                lumberjack.Advance(doll, input, step && !recovering, !wasGrounded && doll.Grounded && !recovering,
+                    quiet, run, use && !climbing && !recovering, delta);
+                if (lumberjack.Restarted)
+                {
+                    recovering = true;
+                    hud.Clear();
+                }
+            }
             Vector3 position = doll.Position;
             if (doll.Grounded || climbing || recovering) groundHeight = position.y;
             bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;
@@ -182,7 +199,9 @@ namespace GameTwo
                 Vector3 aim = floor + Vector3.Lerp(routeAim, new Vector3(.36f, 1.27f, 0f), climbBeam);
                 playerLight.transform.SetPositionAndRotation(origin, Quaternion.LookRotation(aim - origin));
                 playerLight.spotAngle = Mathf.Lerp(pathSpotAngle, 65f, climbBeam);
-                playerLight.intensity = Mathf.Lerp(pathLightIntensity, pathLightIntensity * .50f, climbBeam);
+                float pathIntensity = pathLightIntensity * (lumberjack && lumberjack.Carrying ? .19f :
+                    lumberjack && lumberjack.IsInside ? .16f : 1f);
+                playerLight.intensity = Mathf.Lerp(pathIntensity, pathIntensity * .50f, climbBeam);
                 if (climbFill)
                 {
                     climbFill.transform.position = position + new Vector3(-.40f, .79f, -.60f);
@@ -200,6 +219,7 @@ namespace GameTwo
                 cameraOffset = target;
                 cameraLift = targetLift;
                 lookout = targetLookout;
+                refugeView = refugeViewVelocity = 0f;
                 cameraVelocity = Vector2.zero;
                 cameraLiftVelocity = lookoutVelocity = 0f;
             }
@@ -208,6 +228,8 @@ namespace GameTwo
                 cameraOffset = Vector2.SmoothDamp(cameraOffset, target, ref cameraVelocity, .48f, Mathf.Infinity, delta);
                 cameraLift = Mathf.SmoothDamp(cameraLift, targetLift, ref cameraLiftVelocity, .46f, Mathf.Infinity, delta);
                 lookout = Mathf.SmoothDamp(lookout, targetLookout, ref lookoutVelocity, .65f, Mathf.Infinity, delta);
+                refugeView = Mathf.SmoothDamp(refugeView, lumberjack && lumberjack.IsInside ? 1f : 0f,
+                    ref refugeViewVelocity, .57f, Mathf.Infinity, delta);
             }
             float climb = riverCrossing ? riverCrossing.ClimbWeight(position.x) : 0f;
             float reveal = riverCrossing ? riverCrossing.RevealWeight(position.x) : 0f;
@@ -223,12 +245,18 @@ namespace GameTwo
                 sidePosition.z + cameraOffset.y + 1.12f);
             Quaternion wallRotation = Quaternion.LookRotation(new Vector3(4.15f, .37f, 6.74f));
             float upperView = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(48.8f, 54f, position.x));
+            float encounterView = lumberjack ? Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(lumberjack.Lookout - 7f, lumberjack.Lookout + .15f, position.x)) : 0f;
             Vector3 upperPosition = new Vector3(Start.x + cameraOffset.x - 2.05f,
                 sidePosition.y + cameraLift + 1.40f, sidePosition.z + cameraOffset.y - .90f);
+            upperPosition.x += encounterView * 1.5f;
+            upperPosition.z -= encounterView * .45f;
+            upperPosition += new Vector3(.50f, 1.16f, -3.0f) * refugeView;
             view.transform.SetPositionAndRotation(Vector3.Lerp(Vector3.Lerp(pathView, wallPosition, wallView), upperPosition, upperView),
-                Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView), Quaternion.Euler(7f, 18f, 0f), upperView));
+                Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView),
+                    Quaternion.Euler(7f - 3f * refugeView, 18f + 7f * encounterView, 0f), upperView));
             float pathField = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(sideField, 57f, climb), 48f, lookout), 62f, bridge);
-            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f, upperView);
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f + 5f * refugeView, upperView);
         }
 
         static void UpdateGrassFoot(Transform boot, int property, ref Vector4 pressure, bool grounded, float delta)
@@ -257,7 +285,15 @@ namespace GameTwo
             prologue?.DrawFade();
             if (prologue == null || paused)
                 hud?.DrawExploration(paused, wakeClip && dreamFigure, rockClimb && rockClimb.CanGrab(doll),
-                    rockClimb && rockClimb.Attached);
+                    rockClimb && rockClimb.Attached, lumberjack && lumberjack.CanTake(doll),
+                    lumberjack && lumberjack.CanHide(doll), lumberjack && lumberjack.CanExit);
+            if (lumberjack && lumberjack.HitFade > 0f && Event.current.type == EventType.Repaint)
+            {
+                Color previous = GUI.color;
+                GUI.color = new Color(0f, 0f, 0f, lumberjack.HitFade);
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+                GUI.color = previous;
+            }
         }
 
         void OnDestroy()
@@ -359,6 +395,12 @@ namespace GameTwo
                 {
                     Spawn(source);
                     next = Range(.27f, .52f);
+                }
+                else if (player.x >= 74f && player.x <= 116f && floorHeight > 7.35f)
+                {
+                    float depth = random.NextDouble() < .57 ? Range(-2.75f, 2.15f) : Range(2.1f, 6.8f);
+                    Spawn(new Vector3(player.x + Range(-3.8f, 7.3f), floorHeight + Range(1.85f, 4.45f), depth));
+                    next = Range(.37f, .68f);
                 }
                 else
                 {

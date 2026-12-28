@@ -10,8 +10,12 @@ namespace GameTwo
         public Vector3 Position => Root.position;
         public bool Grounded => Controller.isGrounded;
         public Vector3 Facing => visual.Facing;
+        public Transform LanternGrip => visual.LanternGrip;
+        public float LanternLiftDuration => visual.LanternLiftDuration;
 
         const float JumpSpeed = 6.45f;
+        const float StandingHeight = 1.22f;
+        const float CoverHeight = .73f;
         readonly NiloVisual visual;
         float rise;
         Vector3 strideVelocity;
@@ -25,8 +29,8 @@ namespace GameTwo
             Root.gameObject.layer = 2;
             Controller = Root.gameObject.AddComponent<CharacterController>();
             Controller.radius = 0.22f;
-            Controller.height = 1.22f;
-            Controller.center = Vector3.up * 0.61f;
+            Controller.height = StandingHeight;
+            Controller.center = Vector3.up * (StandingHeight * .5f);
             Controller.stepOffset = 0.23f;
             Controller.minMoveDistance = 0f;
             visual = new NiloVisual(Root, wakeClip, sleepingFace, climbClip);
@@ -44,6 +48,45 @@ namespace GameTwo
         }
 
         public void PickUp(Vector3 point) => visual.PickUp(point - Position);
+        public void BeginLanternLift(Vector3 point) => visual.BeginLanternLift(point - Position);
+        public void SampleLanternLift(float seconds, float delta) => visual.SampleLanternLift(seconds, delta);
+        public void CarryLantern() => visual.CarryLantern();
+        public void BeginKnockdown(Vector3 point) => visual.BeginKnockdown(point - Position);
+        public void SampleKnockdown(float seconds) => visual.SampleKnockdown(seconds);
+
+        public bool MoveInCover(Vector3 point, bool crouched, float delta)
+        {
+            Resize(crouched ? CoverHeight : StandingHeight);
+            strideVelocity = Vector3.zero;
+            Vector3 start = Position;
+            Vector3 flat = point - start;
+            flat.y = 0f;
+            float speed = crouched ? 1.12f : 1.48f;
+            Controller.Move(Vector3.ClampMagnitude(flat, speed * delta) + Vector3.down * (2f * delta));
+            Vector3 displacement = Position - start;
+            displacement.y = 0f;
+            visual.Update(Vector2.zero, displacement, true, false, 0f, crouched, false, false, delta);
+            return (flat - displacement).sqrMagnitude < .025f * .025f;
+        }
+
+        public bool HoldCrouched(Vector3 direction, float delta)
+        {
+            PlantInCover(delta);
+            return visual.HoldCrouched(direction, delta);
+        }
+
+        public bool TurnCrouched(Vector3 direction, float delta)
+        {
+            PlantInCover(delta);
+            return visual.TurnCrouched(direction, delta);
+        }
+
+        void PlantInCover(float delta)
+        {
+            Resize(CoverHeight);
+            Controller.Move(Vector3.down * (2f * delta));
+        }
+
         public void SampleWake(float seconds) => visual.SampleWake(seconds);
         public void FinishWake() => visual.FinishWake();
 
@@ -64,12 +107,8 @@ namespace GameTwo
         public bool Move(Vector2 input, bool jump, bool quiet, bool sprint, bool hidden, float dt)
         {
             bool wasGrounded = Grounded;
-            float height = hidden ? .73f : quiet ? .85f : 1.22f;
-            if (!Mathf.Approximately(Controller.height, height))
-            {
-                Controller.height = height;
-                Controller.center = Vector3.up * (height * .5f);
-            }
+            float height = hidden ? CoverHeight : quiet ? .85f : StandingHeight;
+            Resize(height);
             if (Grounded && rise < 0f) rise = -2f;
             bool planting = wasGrounded && visual.PlantingLanding;
             if (planting) landingJump |= jump && !hidden && !quiet;
@@ -101,6 +140,13 @@ namespace GameTwo
         }
 
         public void Dispose() => visual.Dispose();
+
+        void Resize(float height)
+        {
+            if (Mathf.Approximately(Controller.height, height)) return;
+            Controller.height = height;
+            Controller.center = Vector3.up * (.5f * height);
+        }
     }
 
     internal sealed class LaundryWarden
