@@ -53,10 +53,13 @@ namespace GameTwo
 
         internal static Vector3 GroundAt(Vector3 point)
         {
-            if (Physics.Raycast(point + Vector3.up * .53f, Vector3.down, out RaycastHit hit,
-                1.35f, 1, QueryTriggerInteraction.Ignore) && hit.normal.y > .5f)
+            if (TryGround(point, out RaycastHit hit))
                 point.y = hit.point.y + .013f;
             return point;
         }
+
+        internal static bool TryGround(Vector3 point, out RaycastHit hit) =>
+            Physics.Raycast(point + Vector3.up * .53f, Vector3.down, out hit,
+                1.35f, 1, QueryTriggerInteraction.Ignore) && hit.normal.y > .5f;
     }
 }

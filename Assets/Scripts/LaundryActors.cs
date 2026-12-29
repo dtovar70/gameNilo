@@ -12,6 +12,7 @@ namespace GameTwo
         public Vector3 Facing => visual.Facing;
         public Transform LanternGrip => visual.LanternGrip;
         public float LanternLiftDuration => visual.LanternLiftDuration;
+        public float KnockdownDuration => visual.KnockdownDuration;
 
         const float JumpSpeed = 6.45f;
         const float StandingHeight = 1.22f;
@@ -51,8 +52,23 @@ namespace GameTwo
         public void BeginLanternLift(Vector3 point) => visual.BeginLanternLift(point - Position);
         public void SampleLanternLift(float seconds, float delta) => visual.SampleLanternLift(seconds, delta);
         public void CarryLantern() => visual.CarryLantern();
-        public void BeginKnockdown(Vector3 point) => visual.BeginKnockdown(point - Position);
-        public void SampleKnockdown(float seconds) => visual.SampleKnockdown(seconds);
+        public void BeginKnockdown(Vector3 point)
+        {
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            rise = Mathf.Min(0f, rise);
+            visual.BeginKnockdown(point - Position);
+        }
+
+        public void SampleKnockdown(float seconds, float delta)
+        {
+            if (Controller.enabled && !Grounded)
+            {
+                rise = Mathf.Max(rise - 17.5f * delta, -17f);
+                Controller.Move(Vector3.up * (rise * delta));
+            }
+            visual.SampleKnockdown(seconds);
+        }
 
         public bool MoveInCover(Vector3 point, bool crouched, float delta)
         {

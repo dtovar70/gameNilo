@@ -8,7 +8,7 @@ namespace GameTwo
 {
     public sealed class LumberjackEncounter : MonoBehaviour
     {
-        enum Stage { Waiting, Chopping, Listening, Chasing, Searching, Striking, Caught, Leaving, Retreating, Finished }
+        enum Stage { Waiting, Chopping, Listening, Chasing, Searching, Striking, Caught, Leaving, Retreating, Finished, Bridge }
         enum Motion { Walk, Run, Chop, Search, Leave, Strike, ChopAlternate }
         enum Cover { Outside, Approach, Ducking, Entering, Turning, Hidden, Exiting }
 
@@ -29,6 +29,8 @@ namespace GameTwo
         const float DropToImpact = (LampImpactFrame - LampReleaseFrame) / 24f;
         const float StrikeImpact = 18f / 24f;
         const float ChaseSpeed = 2.64f;
+        const float SprintChaseSpeed = 6.25f;
+        const float RefugeExitDetectionRange = 6.4f;
         const float RunningFootstepRange = 21.5f;
         const float LeaveWalkSpeed = .40f * BossScale * .82f;
         static readonly int[] ChopFrames = { 20, 52, 74 };
@@ -36,6 +38,7 @@ namespace GameTwo
             "Turn_Leave_DropLamp", "Axe_Strike", "Chop_Tree" };
         static readonly int GrassAtLamp = Shader.PropertyToID("_ForestLanternRest");
         static readonly int BackBounce = Shader.PropertyToID("_ReboteEspalda");
+        static readonly int SweaterBounce = Shader.PropertyToID("_ReboteSueter");
         static readonly int ClothFill = Shader.PropertyToID("_LuzTela");
         static readonly Vector2[] RetreatPath = { new(4.25f, 1.30f), new(3.40f, 9.66f),
             new(3.75f, 17.26f), new(5.85f, 22.96f), new(12.0f, 33.16f) };
@@ -56,6 +59,7 @@ namespace GameTwo
         AudioSource sound;
         AudioClip chopSound, branchSound, landSound;
         ForestAxeChips chips;
+        LumberjackGrounding grounding;
         PlayableGraph graph;
         AnimationMixerPlayable mixer;
         AnimationClipPlayable[] clips;
@@ -68,6 +72,7 @@ namespace GameTwo
 
         internal bool Carrying => carried;
         internal float Lookout => lookout;
+        internal bool IsPursuing => stage is Stage.Chasing or Stage.Striking;
         internal bool BlocksMovement => collecting || cover != Cover.Outside || stage == Stage.Caught;
         internal bool IsInside => cover is Cover.Entering or Cover.Turning or Cover.Hidden;
         internal bool CanHide(LaundryDoll player) => !collecting && stage != Stage.Caught && cover == Cover.Outside &&
@@ -86,6 +91,14 @@ namespace GameTwo
         {
             Restarted = false;
             if (dt <= 0f || !actor) return;
+            if (stage == Stage.Bridge)
+            {
+                AdvanceCover(player, input, use, dt);
+                elapsed += dt;
+                PresentLamp(player, dt);
+                return;
+            }
+            bool wasExiting = cover == Cover.Exiting;
             if (stage != Stage.Caught) AdvanceCover(player, input, use, dt);
             if (stage == Stage.Waiting)
             {
@@ -97,10 +110,14 @@ namespace GameTwo
             age += dt;
             elapsed += dt;
             fade = Mathf.Min(1f, fade + dt * 5.5f);
-            hitFade = Mathf.MoveTowards(hitFade, stage == Stage.Caught && age > .17f ? 1f : 0f, dt * 2.7f);
+            bool fadeAfterFall = stage == Stage.Caught && age > player.KnockdownDuration - .20f;
+            hitFade = Mathf.MoveTowards(hitFade, fadeAfterFall ? 1f : 0f, dt * 2.7f);
             lastPoseTime = poseTime;
             Vector3 position = player.Position;
             bool noisy = !IsInside && (landed || step && !quiet);
+            float distancePastRefuge = refuge.transform.position.x - 1.65f - position.x;
+            bool fleeingPastRefuge = cover == Cover.Outside && distancePastRefuge > 0f && position.y >= 7.35f;
+            if (wasExiting && cover == Cover.Outside) NoticeRefugeExit(position);
             bool sawPlayer = CanSee(position);
             switch (stage)
             {
@@ -117,7 +134,10 @@ namespace GameTwo
                     }
                     break;
                 case Stage.Chasing:
-                    float pace = ChaseSpeed * Mathf.SmoothStep(.42f, 1f, Mathf.Clamp01(age / 1.05f));
+                    float pace = fleeingPastRefuge
+                        ? Mathf.SmoothStep(ChaseSpeed, SprintChaseSpeed, Mathf.InverseLerp(0f, 2.4f, distancePastRefuge))
+                        : ChaseSpeed;
+                    pace *= Mathf.SmoothStep(.42f, 1f, Mathf.Clamp01(age / 1.05f));
                     if (IsInside)
                     {
                         Vector3 watch = refuge.WatchPoint;
@@ -128,12 +148,15 @@ namespace GameTwo
                     }
                     else
                     {
-                        if (sawPlayer || noisy && Near(position, run ? RunningFootstepRange : 9.2f)) lastKnown = position;
+                        if (fleeingPastRefuge || sawPlayer || noisy && Near(position, run ? RunningFootstepRange : 9.2f))
+                            lastKnown = position;
                         Move(lastKnown, pace, RunStride, dt);
-                        if (sawPlayer && Near(position, strikeOffset.magnitude + .22f))
+                        Vector3 towardPlayer = Planar(position - actor.position).normalized;
+                        if (sawPlayer && Near(position, strikeOffset.magnitude + .22f) &&
+                            Vector3.Dot(Facing, towardPlayer) > .86f)
                             Enter(Stage.Striking, Motion.Strike);
-                        else if (age > 17.5f || position.x < refuge.Checkpoint.x - .8f ||
-                                 !sawPlayer && age > 1.9f && Near(lastKnown, .31f))
+                        else if (!fleeingPastRefuge && (age > 17.5f || position.y < 7.35f ||
+                                 !sawPlayer && age > 1.9f && Near(lastKnown, .31f)))
                             Enter(Stage.Searching, Motion.Search);
                     }
                     break;
@@ -153,12 +176,12 @@ namespace GameTwo
                         Enter(Stage.Leaving, Motion.Leave);
                     break;
                 case Stage.Striking:
-                    AdvanceStrike(position, dt);
+                    AdvanceStrike(position, fleeingPastRefuge, dt);
                     break;
                 case Stage.Caught:
                     poseTime = Mathf.Min(poseTime + dt, Length(Motion.Strike));
-                    player.SampleKnockdown(age);
-                    if (age >= 1.05f) Retry(player);
+                    player.SampleKnockdown(age, dt);
+                    if (age >= player.KnockdownDuration + .27f) Retry(player);
                     break;
                 case Stage.Leaving:
                     poseTime = Mathf.Min(poseTime + dt, DepartureTurn);
@@ -176,6 +199,12 @@ namespace GameTwo
                 if (stage == Stage.Striking && lastPoseTime < StrikeImpact && poseTime >= StrikeImpact)
                     CheckStrike(player);
             }
+            if (stage is Stage.Chasing or Stage.Searching or Stage.Leaving or Stage.Retreating or Stage.Striking)
+            {
+                float visibility = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 17.5f, actor.position.z));
+                grounding.Present(actor.position, Facing, stage == Stage.Retreating, visibility, dt);
+            }
+            else grounding.Clear(dt);
             AdvanceLampDrop(dt);
 
             if (use && !quiet && CanTake(player) && player.LanternGrip)
@@ -186,6 +215,16 @@ namespace GameTwo
             }
             if (collecting) AdvancePickup(player, dt);
             PresentLamp(player, dt);
+        }
+
+        void NoticeRefugeExit(Vector3 position)
+        {
+            if (stage is not (Stage.Chasing or Stage.Searching or Stage.Leaving or Stage.Retreating) ||
+                !Near(position, RefugeExitDetectionRange)) return;
+            lastKnown = position;
+            if (stage == Stage.Chasing) return;
+            edgeLight.intensity = .84f;
+            Enter(Stage.Chasing, Motion.Run);
         }
 
         void AdvanceCover(LaundryDoll player, Vector2 input, bool use, float dt)
@@ -264,10 +303,11 @@ namespace GameTwo
             treePivot.rotation = Quaternion.AngleAxis(angle, shakeAxis);
         }
 
-        void AdvanceStrike(Vector3 player, float dt)
+        void AdvanceStrike(Vector3 player, bool fleeingPastRefuge, float dt)
         {
             poseTime = Mathf.Min(poseTime + dt, Length(Motion.Strike));
-            if (!IsInside && poseTime < StrikeImpact - .12f)
+            float aimLead = fleeingPastRefuge ? .07f : .12f;
+            if (!IsInside && poseTime < StrikeImpact - aimLead)
             {
                 Vector3 toPlayer = Planar(player - actor.position);
                 if (toPlayer.sqrMagnitude > .04f)
@@ -275,12 +315,13 @@ namespace GameTwo
                     Quaternion aim = Quaternion.LookRotation(toPlayer) * Quaternion.Inverse(Quaternion.LookRotation(strikeOffset));
                     actor.rotation = Quaternion.RotateTowards(actor.rotation, aim, 190f * dt);
                     Vector3 target = player - toPlayer.normalized * strikeOffset.magnitude;
+                    float approachSpeed = fleeingPastRefuge ? SprintChaseSpeed : 1.83f;
                     Vector3 p = Vector3.MoveTowards(actor.position,
-                        actor.position + Planar(target - actor.position), 1.83f * dt);
+                        actor.position + Planar(target - actor.position), approachSpeed * dt);
                     actor.position = ForestRefuge.GroundAt(p);
                 }
             }
-            if (poseTime >= Length(Motion.Strike) && !IsInside && CanSee(player))
+            if (poseTime >= Length(Motion.Strike) && !IsInside && (fleeingPastRefuge || CanSee(player)))
             {
                 lastKnown = player;
                 Enter(Stage.Chasing, Motion.Run, .19f);
@@ -421,6 +462,10 @@ namespace GameTwo
             }
             AnimationPlayableOutput.Create(graph, "Leñador", animator).SetSourcePlayable(mixer);
             graph.Play();
+            Enter(Stage.Waiting, Motion.Walk);
+            fade = 1f;
+            Sample();
+            grounding = new LumberjackGrounding(visual, Find(visual, "foot.L"), Find(visual, "foot.R"));
             RecordLampDrop();
             Enter(Stage.Striking, Motion.Strike, StrikeImpact);
             fade = 1f;
@@ -527,6 +572,7 @@ namespace GameTwo
                         if (source.name == "LenadorCuerpo")
                         {
                             copy.SetFloat(BackBounce, .235f);
+                            copy.SetFloat(SweaterBounce, .18f);
                             copy.SetFloat(ClothFill, .045f);
                         }
                         else if (source.name.StartsWith("Parche trasero", StringComparison.Ordinal))
@@ -555,8 +601,70 @@ namespace GameTwo
             if (!Near(target, 1.08f)) return;
             if (++retreatWaypoint < RetreatPath.Length) return;
             actor.gameObject.SetActive(false);
-            graph.Destroy();
             stage = Stage.Finished;
+        }
+
+        internal bool BeginBridge(Vector3 post)
+        {
+            if (!carried || stage is not (Stage.Retreating or Stage.Finished)) return false;
+            actor.gameObject.SetActive(true);
+            actor.SetPositionAndRotation(ForestRefuge.GroundAt(post), Face(Vector3.left));
+            edgeLight.intensity = .51f;
+            Enter(Stage.Bridge, Motion.Search, .15f);
+            fade = 1f;
+            Sample();
+            return true;
+        }
+
+        internal Vector3 BridgePosition => actor.position;
+
+        internal bool ApproachBridge(Vector3 target, bool running, float dt)
+        {
+            Motion gait = running ? Motion.Run : Motion.Walk;
+            if (motion != gait) Enter(Stage.Bridge, gait);
+            Move(target, running ? 2.92f : 1.24f, running ? RunStride : WalkStride, dt);
+            SampleBridge(dt);
+            return Near(target, .16f);
+        }
+
+        internal void ListenOnBridge(Vector3 target, float dt)
+        {
+            if (motion != Motion.Search) Enter(Stage.Bridge, Motion.Search, .2f);
+            TurnTowards(target - actor.position, 62f, dt);
+            poseTime = Mathf.Min(poseTime + dt * .68f, Length(motion));
+            SampleBridge(dt);
+        }
+
+        internal bool AttackOnBridge(Vector3 target, float dt)
+        {
+            if (motion != Motion.Strike) Enter(Stage.Bridge, Motion.Strike);
+            float before = poseTime;
+            if (before < StrikeImpact) TurnTowards(target - actor.position, 220f, dt);
+            poseTime = Mathf.Min(poseTime + dt, Length(motion));
+            SampleBridge(dt);
+            return before < StrikeImpact && poseTime >= StrikeImpact;
+        }
+
+        internal bool BridgeAttackEnded => motion == Motion.Strike && poseTime >= Length(motion);
+
+        internal void FallFromBridge(Vector3 origin, Quaternion facing, float seconds, float dt)
+        {
+            if (motion != Motion.Strike) Enter(Stage.Bridge, Motion.Strike, .17f);
+            float fall = seconds * seconds;
+            actor.SetPositionAndRotation(origin + new Vector3(.32f * seconds, -5.4f * fall, .45f * seconds),
+                Quaternion.AngleAxis(-Mathf.Min(94f, 92f * fall), Vector3.forward) * facing);
+            edgeLight.intensity = .51f * Mathf.Clamp01(1f - seconds);
+            poseTime = Mathf.Min(.40f + seconds * .48f, Length(motion));
+            SampleBridge(dt);
+            if (seconds > 1.43f) actor.gameObject.SetActive(false);
+        }
+
+        internal Quaternion BridgeFacing => actor.rotation;
+
+        void SampleBridge(float dt)
+        {
+            fade = Mathf.Min(1f, fade + dt * 6f);
+            Sample();
         }
 
         void Move(Vector3 target, float speed, float stride, float delta)
@@ -636,6 +744,7 @@ namespace GameTwo
         void OnDestroy()
         {
             Shader.SetGlobalVector(GrassAtLamp, Vector4.zero);
+            grounding?.Clear(0f);
             if (graph.IsValid()) graph.Destroy();
             foreach (Material material in actorMaterials.Values) Destroy(material);
             chips?.Dispose();

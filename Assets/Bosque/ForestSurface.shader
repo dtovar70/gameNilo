@@ -25,6 +25,8 @@ Shader "Game 2/Bosque"
         half _Bark, _Ground, _LeafLight, _Wind;
         float _Waterline, _BarkAlongDepth;
         float4 _ForestLeftBoot, _ForestRightBoot, _ForestLanternRest;
+        float4 _ForestLumberjackLeftBoot, _ForestLumberjackRightBoot, _ForestLumberjackGround;
+        float4 _ForestLumberjackFacing;
 
         struct Input
         {
@@ -36,14 +38,14 @@ Shader "Game 2/Bosque"
         };
 
         #if defined(FOREST_TREAD_GRASS)
-        float3 bendAtBoot(float3 world, float4 boot, float blade)
+        float3 bendAtBoot(float3 world, float4 boot, float blade, float size)
         {
             float2 away = world.xz - boot.xz;
             float distance = length(away);
-            float press = (1 - smoothstep(.09, .49, distance)) *
+            float press = (1 - smoothstep(.09, .49, distance / size)) *
                 (1 - smoothstep(.26, .62, abs(world.y - boot.y))) * boot.w * blade * blade;
             float2 direction = away / max(distance, .045);
-            return float3(direction.x * .24, -.155, direction.y * .24) * press;
+            return float3(direction.x * .24, -.155, direction.y * .24) * (press * size);
         }
         #endif
 
@@ -56,7 +58,9 @@ Shader "Game 2/Bosque"
                 cos(phase * 0.71) * 0.036) * (_Wind * weight * weight);
             float3 change = float3(displacement.x, 0, displacement.y);
             #if defined(FOREST_TREAD_GRASS)
-            change += bendAtBoot(position, _ForestLeftBoot, weight) + bendAtBoot(position, _ForestRightBoot, weight);
+            change += bendAtBoot(position, _ForestLeftBoot, weight, 1) + bendAtBoot(position, _ForestRightBoot, weight, 1);
+            change += bendAtBoot(position, _ForestLumberjackLeftBoot, weight, 1.55) +
+                bendAtBoot(position, _ForestLumberjackRightBoot, weight, 1.55);
             float nearLamp = 1 - smoothstep(.18, .64, length(position.xz - _ForestLanternRest.xz));
             float lampHeight = 1 - smoothstep(.30, .75, abs(position.y - _ForestLanternRest.y));
             change.y -= .32 * nearLamp * lampHeight * _ForestLanternRest.w * weight;
@@ -77,6 +81,18 @@ Shader "Game 2/Bosque"
             return lerp(lerp(grain(cell), grain(cell + float2(1, 0)), fracPoint.x),
                 lerp(grain(cell + float2(0, 1)), grain(cell + 1), fracPoint.x), fracPoint.y);
         }
+
+        #if defined(FOREST_GROUND) || defined(FOREST_TREAD_GRASS)
+        half shadowAtBoot(float3 world, float4 boot)
+        {
+            float2 offset = world.xz - boot.xz;
+            float2 axis = _ForestLumberjackFacing.xz;
+            float2 across = float2(axis.y, -axis.x);
+            float2 oval = float2(dot(offset, across) * 3.9, dot(offset, axis) * 2.45);
+            return (1 - smoothstep(.18, 1, dot(oval, oval))) *
+                (1 - smoothstep(.14, .45, abs(world.y - boot.y))) * boot.w;
+        }
+        #endif
 
         void surf(Input IN, inout SurfaceOutput surface)
         {
@@ -145,8 +161,21 @@ Shader "Game 2/Bosque"
             paint *= lerp(1, soil, _Ground);
             paint = lerp(paint, paint * half3(1.37, .98, .65), clods * _Ground * .51);
             #endif
+            half groundFill = 0;
+            #if defined(FOREST_GROUND) || defined(FOREST_TREAD_GRASS)
+            if (_ForestLumberjackGround.w > 0)
+            {
+                float3 relative = IN.worldPos - _ForestLumberjackGround.xyz;
+                groundFill = (1 - smoothstep(.30, 2.35, length(relative.xz))) *
+                    (1 - smoothstep(.18, .85, abs(relative.y))) * _ForestLumberjackGround.w;
+                half shadow = max(shadowAtBoot(IN.worldPos, _ForestLumberjackLeftBoot),
+                    shadowAtBoot(IN.worldPos, _ForestLumberjackRightBoot));
+                paint *= 1 - .68 * shadow;
+            }
+            #endif
             surface.Albedo = paint;
-            surface.Emission = paint * _LeafLight + wetShine * half3(.012, .029, .039);
+            surface.Emission = paint * (_LeafLight + groundFill * half3(.20, .25, .31)) +
+                wetShine * half3(.012, .029, .039);
             surface.Alpha = 1;
         }
         ENDCG

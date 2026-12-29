@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import math
+import os
 import runpy
 import bpy
 from mathutils import Matrix, Quaternion, Vector
@@ -230,7 +231,7 @@ def sample_strike(source, scene, rig, axe, blade, tip, frames):
         frames[start+frame] = bones,axe.evaluated_get(graph).matrix_basis.copy(),lamp,point
 
 
-def export(objects, filename, animated):
+def export(objects, filename, animated, *, standalone=False):
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
@@ -238,10 +239,43 @@ def export(objects, filename, animated):
     bpy.ops.export_scene.fbx(
         filepath=str(filename), use_selection=True, object_types={"ARMATURE", "MESH", "EMPTY"},
         axis_forward="-Z", axis_up="Y", apply_unit_scale=True, use_mesh_modifiers=True, add_leaf_bones=False,
+        bake_space_transform=standalone,
         bake_anim=animated, bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False,
         bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0., prioritize_active_color=True,
-        path_mode="AUTO",
+        path_mode="COPY" if standalone else "AUTO", embed_textures=standalone,
     )
+
+
+def export_character_preview(objects, filename):
+    """Exporta la pose evaluada del leñador para comprobar la tela con luz neutra."""
+    graph = bpy.context.evaluated_depsgraph_get()
+    preview = []
+    try:
+        for original in objects:
+            if original.type != "MESH":
+                continue
+            evaluated = original.evaluated_get(graph)
+            mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True, depsgraph=graph)
+            if original.name == "LenadorCuerpo":
+                for name in [layer.name for layer in mesh.uv_layers if layer.name != "UV Game"]:
+                    mesh.uv_layers.remove(mesh.uv_layers[name])
+                game_uv = mesh.uv_layers["UV Game"]
+                mesh.uv_layers.active = game_uv
+                game_uv.active_render = True
+                packed_mask = mesh.color_attributes["Leñador · Ropa para Unity"]
+                mesh.color_attributes.active_color = packed_mask
+                mesh.color_attributes.render_color_index = list(mesh.color_attributes).index(packed_mask)
+            part = bpy.data.objects.new(original.name + " · muestra", mesh)
+            bpy.context.scene.collection.objects.link(part)
+            part.matrix_world = evaluated.matrix_world.copy()
+            preview.append(part)
+        assert preview and all(not part.modifiers for part in preview)
+        export(preview, filename, False, standalone=True)
+    finally:
+        for part in preview:
+            mesh = part.data
+            bpy.data.objects.remove(part, do_unlink=True)
+            bpy.data.meshes.remove(mesh)
 
 
 def bake_body(scene, rig, body, image_path):
@@ -314,6 +348,8 @@ def create():
     assert scene.render.fps == 24 and bpy.context.mode in {"POSE", "OBJECT"}
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
+    sweater = runpy.run_path(str(source.with_name("Lenador-Corregir-Sueter.py")))
+    sweater["inspect_and_clean"](body)
     objects = {obj for name in GROUPS for obj in scene.collection.children[name].all_objects
                if obj.visible_get() and not obj.hide_render}
     assert all(obj.type != "CURVE" for obj in objects)
@@ -328,6 +364,7 @@ def create():
     big_tree = tala["create_tree"](scene,trunk,contact_markers,blade,scenery,output)
     cloth = runpy.run_path(str(source.with_name("Lenador-Textura-Espalda.py")))
     print("Lona de espalda:", cloth["apply_back_cloth"](body), "vértices en el panel principal")
+    sweater["finish_sweater"](body, clean=False)
     bake_body(scene, rig, body, output / "LenadorAlbedo.png")
     hit_marker = bake_transforms(rig, axe, lamp, frames)
     strap = belt_loop(scene,rig)
@@ -345,6 +382,8 @@ def create():
     export([rig, *sorted(objects - {rig}, key=lambda obj: obj.name), lamp, marker, trunk, strap,
             *big_tree, *contact_markers, hit_marker],
            output / "Lenador.fbx", True)
+    if preview_path := os.environ.get("LENADOR_FBX_PRUEBA"):
+        export_character_preview(sorted(objects, key=lambda obj: obj.name), Path(preview_path))
 
     fixture = [obj for obj in lamp.children if obj.type == "MESH"]
     assert fixture and not any(obj.modifiers for obj in fixture)

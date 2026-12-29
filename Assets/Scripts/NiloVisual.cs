@@ -9,7 +9,7 @@ namespace GameTwo
     internal sealed class NiloVisual : IDisposable
     {
         internal const int CharacterLayer = 8;
-        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp, Land, RaiseLantern, WalkLantern, RunLantern }
+        enum Motion { Idle, Walk, Run, Crouch, Sneak, Air, PickUp, Land, RaiseLantern, WalkLantern, RunLantern, Defeat }
 
         const string ModelPath = "Nilo/Nilo";
         const float ModelScale = 1.19f;
@@ -23,7 +23,8 @@ namespace GameTwo
         readonly AnimationClipPlayable wake;
         readonly AnimationClipPlayable climb;
         readonly int climbInput;
-        readonly SkinnedMeshRenderer wakeFace;
+        readonly SkinnedMeshRenderer body;
+        readonly Mesh regularBody, defeatBody;
         readonly int wakeFaceSlot;
         readonly MaterialPropertyBlock closedEyes;
         bool eyesClosed;
@@ -37,10 +38,13 @@ namespace GameTwo
         public Vector3 Facing => facing * Vector3.forward;
         public Transform LanternGrip { get; }
         public float LanternLiftDuration => clips[(int)Motion.RaiseLantern].GetAnimationClip().length;
+        public float KnockdownDuration => clips[(int)Motion.Defeat].GetAnimationClip().length;
         public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
         Quaternion climbEntryFacing;
         readonly float[] climbEntryWeights;
+        Quaternion defeatEntryFacing;
+        readonly float[] defeatEntryWeights;
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
         {
@@ -61,23 +65,21 @@ namespace GameTwo
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-            if (wakeClip && sleepingFace)
+            body = Array.Find(instance.GetComponentsInChildren<SkinnedMeshRenderer>(), renderer => renderer.name == "Nilo");
+            regularBody = body ? body.sharedMesh : null;
+            defeatBody = Resources.Load<Mesh>("Nilo/DerrotaBrazo");
+            if (wakeClip && sleepingFace && body)
             {
-                wakeFace = Array.Find(instance.GetComponentsInChildren<SkinnedMeshRenderer>(),
-                    renderer => renderer.name == "Nilo");
-                if (wakeFace)
+                wakeFaceSlot = Array.FindIndex(body.sharedMaterials, material => material && material.name == "NiloBody");
+                if (wakeFaceSlot >= 0)
                 {
-                    wakeFaceSlot = Array.FindIndex(wakeFace.sharedMaterials, material => material && material.name == "NiloBody");
-                    if (wakeFaceSlot >= 0)
-                    {
-                        closedEyes = new MaterialPropertyBlock();
-                        closedEyes.SetTexture("_MainTex", sleepingFace);
-                    }
+                    closedEyes = new MaterialPropertyBlock();
+                    closedEyes.SetTexture("_MainTex", sleepingFace);
                 }
             }
 
             string[] names = { "Idle", "Walk", "Run", "Crouch", "Sneak", "Air", "PickUp", "Land",
-                "RaiseLantern", "WalkLantern", "RunLantern" };
+                "RaiseLantern", "WalkLantern", "RunLantern", "Derrota" };
             var imported = Resources.LoadAll<AnimationClip>(ModelPath);
             var motions = new AnimationClip[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -86,6 +88,7 @@ namespace GameTwo
                 {
                     Motion.Air => Resources.Load<AnimationClip>("Nilo/Salto"),
                     Motion.Land => Resources.Load<AnimationClip>("Nilo/Aterrizaje"),
+                    Motion.Defeat => Resources.Load<AnimationClip>("Nilo/Derrota"),
                     _ => Array.Find(imported, clip => clip.name == names[i])
                 };
                 if (!motions[i]) throw new InvalidOperationException("Falta la animación de Nilo " + names[i]);
@@ -95,6 +98,7 @@ namespace GameTwo
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             climbInput = motions.Length + (wakeClip ? 1 : 0);
             mixer = AnimationMixerPlayable.Create(graph, climbInput + (climbClip ? 1 : 0));
+            defeatEntryWeights = new float[mixer.GetInputCount()];
             clips = new AnimationClipPlayable[motions.Length];
             times = new double[motions.Length];
             for (int i = 0; i < motions.Length; i++)
@@ -128,15 +132,19 @@ namespace GameTwo
 
         public void SampleWake(float seconds)
         {
-            bool closed = seconds < 1.10f;
-            if (closedEyes != null && eyesClosed != closed)
-            {
-                wakeFace.SetPropertyBlock(closed ? closedEyes : null, wakeFaceSlot);
-                eyesClosed = closed;
-            }
+            SetEyesClosed(seconds < 1.10f);
             SetPoseInput(clips.Length);
             wake.SetTime(seconds);
             graph.Evaluate(0f);
+        }
+
+        void SetEyesClosed(bool closed)
+        {
+            if (closedEyes != null && eyesClosed != closed)
+            {
+                body.SetPropertyBlock(closed ? closedEyes : null, wakeFaceSlot);
+                eyesClosed = closed;
+            }
         }
 
         public void FinishWake()
@@ -197,17 +205,24 @@ namespace GameTwo
 
         public void BeginKnockdown(Vector3 toward)
         {
+            defeatEntryFacing = pivot.localRotation;
             LookToward(toward);
-            current = Motion.Crouch;
+            if (body && defeatBody) body.sharedMesh = defeatBody;
+            for (int i = 0; i < defeatEntryWeights.Length; i++)
+                defeatEntryWeights[i] = mixer.GetInputWeight(i);
+            current = Motion.Defeat;
         }
 
         public void SampleKnockdown(float seconds)
         {
-            float fall = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .53f, seconds));
-            pivot.localRotation = facing * Quaternion.Euler(0f, 0f, 87f * fall);
-            pivot.localPosition = -Facing * (fall * .17f) + Vector3.up * (.17f * fall);
-            SetPoseInput((int)Motion.Crouch);
-            clips[(int)Motion.Crouch].SetTime(.16f * fall);
+            int input = (int)Motion.Defeat;
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .12f));
+            float turn = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .19f));
+            pivot.localRotation = Quaternion.Slerp(defeatEntryFacing, facing, turn);
+            for (int i = 0; i < defeatEntryWeights.Length; i++)
+                mixer.SetInputWeight(i, Mathf.Lerp(defeatEntryWeights[i], i == input ? 1f : 0f, blend));
+            clips[input].SetTime(Mathf.Min(seconds, KnockdownDuration));
+            SetEyesClosed(seconds >= .84f);
             graph.Evaluate(0f);
         }
 
@@ -217,6 +232,16 @@ namespace GameTwo
             gaitPhase = StartingGaitPhase;
             pivot.localPosition = Vector3.zero;
             pivot.localRotation = facing;
+            if (current == Motion.Defeat)
+            {
+                current = Motion.Idle;
+                if (body) body.sharedMesh = regularBody;
+                SetEyesClosed(false);
+                SetPoseInput((int)Motion.Idle);
+                times[(int)Motion.Idle] = 0d;
+                clips[(int)Motion.Idle].SetTime(0d);
+                graph.Evaluate(0f);
+            }
             if (current == Motion.Land) current = Motion.Idle;
         }
 

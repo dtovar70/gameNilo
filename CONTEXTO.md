@@ -32,6 +32,14 @@ El mismo proyecto de Unity y C# sirve para Windows y Android. En PC se usa tecla
 - La escena está en `Assets/Scenes/Lavanderia.unity`. El código que construye el escenario y arranca la partida está en `Assets/Scripts`. El menú de compilación está en `Assets/Editor/LaundryBuild.cs`.
 - En Unity, la marcha normal arranca y frena de manera gradual. El ciclo de pasos avanza con la distancia recorrida y cada contacto dispara el sonido de pisada. Se comprobó el apoyo en marcha recta, la carrera, el sigilo, agacharse, el salto sobre el canal y la recogida del fusible. Quedan por revisar el recorrido completo y el rendimiento de esta versión en Android.
 
+## El apagón y la salida de servicio
+
+El primer capítulo continúa después de recoger la farola. El leñador vigilaba la salida de servicio durante el apagón. El aviso de evacuación le hizo cerrar el portón y ahora repite esa orden en el bosque. Nilo lo atrae con la campana, cruza agachado hasta el mando y abate el tablero de carga cuando el leñador está encima. El puesto, el puente y los mecanismos tienen piezas separadas en [Puesto-de-carga.blend](Arte/Bosque/Puesto-de-carga.blend).
+
+La radio del puesto conserva dos mensajes consecutivos. A las 23:17 dan por evacuada a la última niña. A las 23:18 alguien ve a una niña junto a la noria. Tras oír la grabación, Nilo usa la aguja y el freno de la vagoneta para colocarla bajo el rastrillo. Detrás de la entrada, la taquilla responde con los dos golpes de la señal que compartían los hermanos.
+
+Nilo cree que el fantasma lo está llevando hasta Samara. La identidad se revela después mediante esa señal. La carpa del payaso deja la pista de que Samara volvió por su cuenta al punto de encuentro. La noria aclara qué ocurrió con la pasarela y por qué los mensajes de evacuación discrepan. Primero se puede entender qué hizo cada persona aquella noche, luego se descubre qué significó para los hermanos. Los capítulos del payaso y la noria quedan por construir. El multijugador se evaluará después de completar la historia para un jugador.
+
 ## Cómo seguir
 
 1. Abre esta carpeta con Unity 6.3 LTS. El proyecto está configurado con `6000.3.0f1`.

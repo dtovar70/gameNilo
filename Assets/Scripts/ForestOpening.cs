@@ -19,7 +19,7 @@ namespace GameTwo
         [SerializeField] LumberjackEncounter lumberjack;
         [SerializeField] bool simulateMobile;
 
-        static readonly Vector3 Start = new Vector3(0f, .08f, -.15f);
+        static readonly Vector3 Start = new Vector3(-4.50f, .08f, -.15f);
         const float PathLightLead = 1.65f;
         static readonly int LeftBootContact = Shader.PropertyToID("_ForestLeftBoot");
         static readonly int RightBootContact = Shader.PropertyToID("_ForestRightBoot");
@@ -27,12 +27,15 @@ namespace GameTwo
         LaundryHud hud;
         ForestLeaves leaves;
         ForestPrologue prologue;
+        ForestServiceChapter serviceChapter;
+        ForestRootTrap rootTrap;
         Vector2 cameraOffset, cameraVelocity;
         Vector3 sidePosition;
         Quaternion sideRotation;
         float sideField, cameraLift, cameraLiftVelocity, lookout, lookoutVelocity;
         float wallView, wallViewVelocity;
         float refugeView, refugeViewVelocity;
+        float pursuitView, pursuitViewVelocity;
         float groundHeight, lightFloor, lightFloorVelocity;
         Vector3 lightOffset;
         float lightLead, lightLeadVelocity, lightDepth, lightSide = 1f;
@@ -102,13 +105,17 @@ namespace GameTwo
                 doll.Teleport(start);
                 prologue = new ForestPrologue(view, playerLight, doll, dreamFigure, wakeClip.length);
             }
+            if (lumberjack) serviceChapter = new ForestServiceChapter(transform, lumberjack);
+            if (riverCrossing) rootTrap = ForestRootTrap.Create(this);
         }
 
         void Update()
         {
             if (reloading) return;
             bool canReplay = wakeClip && dreamFigure;
-            hud.Read(paused, lumberjack && (lumberjack.CanTake(doll) || lumberjack.CanHide(doll) || lumberjack.CanExit),
+            bool canInteract = lumberjack && (lumberjack.CanTake(doll) || lumberjack.CanHide(doll) || lumberjack.CanExit) ||
+                ExplorationAction() != null;
+            hud.Read(paused, canInteract,
                 canReplay, prologue == null);
             if (hud.Replay)
             {
@@ -146,7 +153,9 @@ namespace GameTwo
         {
             bool wasGrounded = doll.Grounded;
             bool climbing = rockClimb && rockClimb.Advance(doll, input, jump, quiet, delta);
-            bool step = !climbing && !(lumberjack && lumberjack.BlocksMovement) && doll.Move(input, jump, quiet, run, false, delta);
+            bool chapterControlsMovement = serviceChapter?.BlocksMovement ?? false;
+            bool step = !climbing && !chapterControlsMovement && !(lumberjack && lumberjack.BlocksMovement) &&
+                doll.Move(input, jump, quiet, run, false, delta);
             Vector3 safePosition = Start;
             bool recovering = riverCrossing
                 ? riverCrossing.TryRecover(doll.Position, !climbing && doll.Grounded, Start, out safePosition)
@@ -162,6 +171,10 @@ namespace GameTwo
                     hud.Clear();
                 }
             }
+            if (serviceChapter != null)
+                serviceChapter.Advance(doll, use && !climbing && !recovering && !lumberjack.BlocksMovement, delta);
+            if (rootTrap)
+                rootTrap.Advance(doll.Position, doll.Grounded, use && !climbing && !recovering, delta);
             Vector3 position = doll.Position;
             if (doll.Grounded || climbing || recovering) groundHeight = position.y;
             bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;
@@ -220,6 +233,7 @@ namespace GameTwo
                 cameraLift = targetLift;
                 lookout = targetLookout;
                 refugeView = refugeViewVelocity = 0f;
+                pursuitView = pursuitViewVelocity = 0f;
                 cameraVelocity = Vector2.zero;
                 cameraLiftVelocity = lookoutVelocity = 0f;
             }
@@ -230,6 +244,9 @@ namespace GameTwo
                 lookout = Mathf.SmoothDamp(lookout, targetLookout, ref lookoutVelocity, .65f, Mathf.Infinity, delta);
                 refugeView = Mathf.SmoothDamp(refugeView, lumberjack && lumberjack.IsInside ? 1f : 0f,
                     ref refugeViewVelocity, .57f, Mathf.Infinity, delta);
+                bool danger = lumberjack && lumberjack.IsPursuing && !lumberjack.IsInside || serviceChapter?.Danger == true;
+                pursuitView = Mathf.SmoothDamp(pursuitView, danger ? 1f : 0f,
+                    ref pursuitViewVelocity, .42f, Mathf.Infinity, delta);
             }
             float climb = riverCrossing ? riverCrossing.ClimbWeight(position.x) : 0f;
             float reveal = riverCrossing ? riverCrossing.RevealWeight(position.x) : 0f;
@@ -252,11 +269,17 @@ namespace GameTwo
             upperPosition.x += encounterView * 1.5f;
             upperPosition.z -= encounterView * .45f;
             upperPosition += new Vector3(.50f, 1.16f, -3.0f) * refugeView;
-            view.transform.SetPositionAndRotation(Vector3.Lerp(Vector3.Lerp(pathView, wallPosition, wallView), upperPosition, upperView),
-                Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView),
-                    Quaternion.Euler(7f - 3f * refugeView, 18f + 7f * encounterView, 0f), upperView));
+            Quaternion upperRotation = Quaternion.Euler(7f - 3f * refugeView, 18f + 7f * encounterView, 0f);
+            upperPosition += upperRotation * new Vector3(0f, .60f, -4.65f) * pursuitView;
+            float chapterReveal = serviceChapter?.Reveal ?? 0f;
+            upperPosition += new Vector3(.42f, 1.20f, -2.24f) * chapterReveal;
+            upperRotation = Quaternion.Slerp(upperRotation, Quaternion.Euler(-2.6f, 26f, 0f), chapterReveal);
+            Vector3 stagedPosition = Vector3.Lerp(Vector3.Lerp(pathView, wallPosition, wallView), upperPosition, upperView);
+            Quaternion stagedRotation = Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView), upperRotation, upperView);
+            if (rootTrap) rootTrap.FrameCrossing(position, ref stagedPosition, ref stagedRotation);
+            view.transform.SetPositionAndRotation(stagedPosition, stagedRotation);
             float pathField = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(sideField, 57f, climb), 48f, lookout), 62f, bridge);
-            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f + 5f * refugeView, upperView);
+            view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f + 5f * refugeView + 3f * pursuitView, upperView);
         }
 
         static void UpdateGrassFoot(Transform boot, int property, ref Vector4 pressure, bool grounded, float delta)
@@ -286,19 +309,25 @@ namespace GameTwo
             if (prologue == null || paused)
                 hud?.DrawExploration(paused, wakeClip && dreamFigure, rockClimb && rockClimb.CanGrab(doll),
                     rockClimb && rockClimb.Attached, lumberjack && lumberjack.CanTake(doll),
-                    lumberjack && lumberjack.CanHide(doll), lumberjack && lumberjack.CanExit);
-            if (lumberjack && lumberjack.HitFade > 0f && Event.current.type == EventType.Repaint)
+                    lumberjack && lumberjack.CanHide(doll), lumberjack && lumberjack.CanExit,
+                    ExplorationAction(),
+                    prologue == null ? serviceChapter?.Caption(doll.Position) : null);
+            float blackout = Mathf.Max(lumberjack ? lumberjack.HitFade : 0f, serviceChapter?.HitFade ?? 0f);
+            if (blackout > 0f && Event.current.type == EventType.Repaint)
             {
                 Color previous = GUI.color;
-                GUI.color = new Color(0f, 0f, 0f, lumberjack.HitFade);
+                GUI.color = new Color(0f, 0f, 0f, blackout);
                 GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
                 GUI.color = previous;
             }
         }
 
+        string ExplorationAction() => rootTrap?.ActionLabel(doll.Position) ?? serviceChapter?.ActionLabel(doll.Position);
+
         void OnDestroy()
         {
             prologue?.Dispose();
+            serviceChapter?.Dispose();
             Shader.SetGlobalVector(LeftBootContact, Vector4.zero);
             Shader.SetGlobalVector(RightBootContact, Vector4.zero);
             if (Application.isMobilePlatform)

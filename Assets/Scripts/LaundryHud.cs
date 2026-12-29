@@ -176,7 +176,7 @@ namespace GameTwo
         }
 
         public void DrawExploration(bool paused, bool canReplay, bool canClimb, bool climbing, bool canTakeLantern,
-            bool canHide, bool canExitCover)
+            bool canHide, bool canExitCover, string chapterAction = null, string chapterCaption = null)
         {
             BeginDrawing();
             Banner(pause, "Ⅱ", ink);
@@ -192,7 +192,7 @@ namespace GameTwo
             else
             {
                 string useLabel = canHide ? Localize("Ocultarse", "Hide") : canExitCover ? Localize("Salir", "Leave") : null;
-                if (touch) DrawTouchControls(canTakeLantern || canHide || canExitCover,
+                if (touch) DrawTouchControls(canTakeLantern || canHide || canExitCover || chapterAction != null,
                     canClimb ? Localize("Trepar", "Climb") : climbing ? Localize("Soltar", "Let go") : null, useLabel);
                 if (canTakeLantern || canClimb || climbing || canHide || canExitCover)
                 {
@@ -211,6 +211,10 @@ namespace GameTwo
                     Box(new Rect(320, 459, 320, 40), ink);
                     Label(new Rect(320, 459, 320, 40), tip, centered);
                 }
+                else if (chapterAction != null)
+                    Banner(new Rect(333, 454, 294, 37), touch ? chapterAction : "E · " + chapterAction, ink);
+                if (chapterCaption != null)
+                    Banner(new Rect(128, 392, 704, 42), chapterCaption, new Color32(11, 17, 21, 219));
             }
             GUI.color = Color.white;
             GUI.matrix = previous;

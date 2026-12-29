@@ -7,6 +7,7 @@ Shader "Game 2/Figura en penumbra"
         _Metallic ("Metal", Range(0, 1)) = 0
         _Glossiness ("Suavidad", Range(0, 1)) = 0.23
         [HideInInspector] _ReboteEspalda ("Rebote de luz en la lona", Range(0, 1)) = 0
+        [HideInInspector] _ReboteSueter ("Rebote de luz en el suéter", Range(0, 1)) = 0
         [HideInInspector] _LuzTela ("Relleno tenue de la tela", Range(0, 1)) = 0
     }
 
@@ -18,13 +19,14 @@ Shader "Game 2/Figura en penumbra"
         #pragma surface shade Standard addshadow finalcolor:ForestHaze
         sampler2D _MainTex;
         fixed4 _Color;
-        half _Glossiness, _Metallic, _ReboteEspalda, _LuzTela;
+        half _Glossiness, _Metallic, _ReboteEspalda, _ReboteSueter, _LuzTela;
         struct Input { float2 uv_MainTex; float3 worldPos; fixed4 tela : COLOR; };
 
         void shade(Input IN, inout SurfaceOutputStandard surface)
         {
             surface.Albedo = tex2D(_MainTex, IN.uv_MainTex).rgb * _Color.rgb;
-            half reflectedLight = _LuzTela + _ReboteEspalda * saturate(IN.tela.r);
+            half reflectedLight = _LuzTela + max(_ReboteEspalda * saturate(IN.tela.r),
+                _ReboteSueter * saturate(IN.tela.g));
             surface.Emission = surface.Albedo * half3(.65, .80, 1.) * reflectedLight;
             surface.Metallic = _Metallic;
             surface.Smoothness = _Glossiness;
