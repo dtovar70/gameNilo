@@ -68,6 +68,8 @@ namespace GameTwo
             cart = Find("Vagoneta");
             gate = Find("Rastrillo");
             switchHandle = Find("Desvio");
+            ForestServicePlate.Place(root, new Vector3(15.81f, .62f, 1.253f),
+                Quaternion.Euler(0f, -4f, 2f), .80f);
             deckRest = deck.rotation;
             leverRest = bridgeLever.rotation;
             switchRest = switchHandle.rotation;
@@ -97,6 +99,7 @@ namespace GameTwo
             LightAt("Reflejo frío bajo el puente", new Vector3(10.20f,-2.4f,.84f), new Color(.28f,.50f,.70f), .53f, 6.5f);
             LightAt("Poste de llegada", new Vector3(13.3f,2.65f,-.92f), new Color(.46f,.62f,.77f), .97f, 6.3f);
             radioLamp = LightAt("Válvula de la radio", Radio + new Vector3(0,.96f,-.15f), new Color(.81f,.26f,.086f), .71f, 2.8f);
+            LightAt("Reflejo del cuño de servicio", new Vector3(15.54f, 1.13f, .49f), new Color(.62f,.70f,.79f), .92f, 2.6f);
             switchLamp = LightAt("Señal de aguja", TrackSwitch + new Vector3(0,.63f,-.17f),
                 new Color(.61f,.19f,.08f), .69f, 1.8f);
             boothLamp = LightAt("Taquilla cerrada", Booth + new Vector3(.05f,1.52f,-.18f),

@@ -13,6 +13,7 @@ namespace GameTwo
         public Transform LanternGrip => visual.LanternGrip;
         public float LanternLiftDuration => visual.LanternLiftDuration;
         public float KnockdownDuration => visual.KnockdownDuration;
+        public float StonePushDuration => visual.StonePushDuration;
 
         const float JumpSpeed = 6.45f;
         const float StandingHeight = 1.22f;
@@ -52,6 +53,14 @@ namespace GameTwo
         public void BeginLanternLift(Vector3 point) => visual.BeginLanternLift(point - Position);
         public void SampleLanternLift(float seconds, float delta) => visual.SampleLanternLift(seconds, delta);
         public void CarryLantern() => visual.CarryLantern();
+        public void BeginStonePush()
+        {
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            Resize(StandingHeight);
+            visual.BeginStonePush();
+        }
+        public void SampleStonePush(float seconds, Vector3 support) => visual.SampleStonePush(seconds, support - Position);
         public void BeginKnockdown(Vector3 point)
         {
             strideVelocity = Vector3.zero;

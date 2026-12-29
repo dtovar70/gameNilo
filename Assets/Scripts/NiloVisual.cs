@@ -22,7 +22,10 @@ namespace GameTwo
         readonly AnimationClipPlayable[] clips;
         readonly AnimationClipPlayable wake;
         readonly AnimationClipPlayable climb;
+        readonly AnimationClipPlayable stonePush;
         readonly int climbInput;
+        readonly int stonePushInput;
+        readonly float[] pushEntryWeights;
         readonly SkinnedMeshRenderer body;
         readonly Mesh regularBody, defeatBody;
         readonly int wakeFaceSlot;
@@ -39,11 +42,13 @@ namespace GameTwo
         public Transform LanternGrip { get; }
         public float LanternLiftDuration => clips[(int)Motion.RaiseLantern].GetAnimationClip().length;
         public float KnockdownDuration => clips[(int)Motion.Defeat].GetAnimationClip().length;
+        public float StonePushDuration => stonePush.IsValid() ? stonePush.GetAnimationClip().length : 0f;
         public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
         Quaternion climbEntryFacing;
         readonly float[] climbEntryWeights;
         Quaternion defeatEntryFacing;
+        Quaternion pushEntryFacing;
         readonly float[] defeatEntryWeights;
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
@@ -97,8 +102,11 @@ namespace GameTwo
             graph = PlayableGraph.Create("Animación de Nilo");
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             climbInput = motions.Length + (wakeClip ? 1 : 0);
-            mixer = AnimationMixerPlayable.Create(graph, climbInput + (climbClip ? 1 : 0));
+            stonePushInput = climbInput + (climbClip ? 1 : 0);
+            var pushClip = climbClip ? Resources.Load<AnimationClip>("Nilo/EmpujarPiedra") : null;
+            mixer = AnimationMixerPlayable.Create(graph, stonePushInput + (pushClip ? 1 : 0));
             defeatEntryWeights = new float[mixer.GetInputCount()];
+            pushEntryWeights = pushClip ? new float[mixer.GetInputCount()] : null;
             clips = new AnimationClipPlayable[motions.Length];
             times = new double[motions.Length];
             for (int i = 0; i < motions.Length; i++)
@@ -122,6 +130,13 @@ namespace GameTwo
                 climb.SetSpeed(0d);
                 graph.Connect(climb, 0, mixer, climbInput);
                 climbEntryWeights = new float[clips.Length];
+            }
+            if (pushClip)
+            {
+                stonePush = AnimationClipPlayable.Create(graph, pushClip);
+                stonePush.SetApplyFootIK(false);
+                stonePush.SetSpeed(0d);
+                graph.Connect(stonePush, 0, mixer, stonePushInput);
             }
             var output = AnimationPlayableOutput.Create(graph, "Nilo", animator);
             output.SetSourcePlayable(mixer);
@@ -174,6 +189,26 @@ namespace GameTwo
         {
             for (int i = 0; i < mixer.GetInputCount(); i++)
                 mixer.SetInputWeight(i, i == index ? 1f : 0f);
+        }
+
+        public void BeginStonePush()
+        {
+            pushEntryFacing = pivot.localRotation;
+            facing = Quaternion.Euler(0f, 90f, 0f);
+            for (int i = 0; i < pushEntryWeights.Length; i++)
+                pushEntryWeights[i] = mixer.GetInputWeight(i);
+        }
+
+        public void SampleStonePush(float seconds, Vector3 supportOffset)
+        {
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .23f));
+            float recover = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(StonePushDuration - .25f, StonePushDuration, seconds));
+            pivot.localRotation = Quaternion.Slerp(pushEntryFacing, facing, blend);
+            pivot.localPosition = supportOffset * (blend * (1f - recover));
+            for (int i = 0; i < pushEntryWeights.Length; i++)
+                mixer.SetInputWeight(i, i == stonePushInput ? blend : pushEntryWeights[i] * (1f - blend));
+            stonePush.SetTime(Mathf.Min(seconds, StonePushDuration));
+            graph.Evaluate(0f);
         }
 
         public void PickUp(Vector3 toward)
@@ -232,7 +267,7 @@ namespace GameTwo
             gaitPhase = StartingGaitPhase;
             pivot.localPosition = Vector3.zero;
             pivot.localRotation = facing;
-            if (current == Motion.Defeat)
+            if (current == Motion.Defeat || stonePush.IsValid() && mixer.GetInputWeight(stonePushInput) > .001f)
             {
                 current = Motion.Idle;
                 if (body) body.sharedMesh = regularBody;
@@ -323,6 +358,8 @@ namespace GameTwo
             float blendRate = steppingOutOfLanding ? 52f : current == Motion.Air || current == Motion.Land ? 30f : 17f;
             float blend = 1f - Mathf.Exp(-blendRate * dt);
             if (climb.IsValid()) mixer.SetInputWeight(climbInput, Mathf.Lerp(mixer.GetInputWeight(climbInput), 0f, blend));
+            if (stonePush.IsValid())
+                mixer.SetInputWeight(stonePushInput, Mathf.Lerp(mixer.GetInputWeight(stonePushInput), 0f, blend));
             for (int i = 0; i < clips.Length; i++)
             {
                 var motion = (Motion)i;

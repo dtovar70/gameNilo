@@ -154,13 +154,18 @@ namespace GameTwo
             bool wasGrounded = doll.Grounded;
             bool climbing = rockClimb && rockClimb.Advance(doll, input, jump, quiet, delta);
             bool chapterControlsMovement = serviceChapter?.BlocksMovement ?? false;
-            bool step = !climbing && !chapterControlsMovement && !(lumberjack && lumberjack.BlocksMovement) &&
+            bool trapControlsMovement = rootTrap && rootTrap.BlocksMovement;
+            bool step = !climbing && !chapterControlsMovement && !trapControlsMovement && !(lumberjack && lumberjack.BlocksMovement) &&
                 doll.Move(input, jump, quiet, run, false, delta);
             Vector3 safePosition = Start;
             bool recovering = riverCrossing
                 ? riverCrossing.TryRecover(doll.Position, !climbing && doll.Grounded, Start, out safePosition)
                 : doll.Position.y < -4f;
-            if (recovering) doll.Teleport(safePosition);
+            if (recovering)
+            {
+                if (rootTrap) rootTrap.CancelPush();
+                doll.Teleport(safePosition);
+            }
             if (lumberjack)
             {
                 lumberjack.Advance(doll, input, step && !recovering, !wasGrounded && doll.Grounded && !recovering,
@@ -174,7 +179,8 @@ namespace GameTwo
             if (serviceChapter != null)
                 serviceChapter.Advance(doll, use && !climbing && !recovering && !lumberjack.BlocksMovement, delta);
             if (rootTrap)
-                rootTrap.Advance(doll.Position, doll.Grounded, use && !climbing && !recovering, delta);
+                rootTrap.Advance(doll, use && !climbing && !recovering && !chapterControlsMovement &&
+                    !(lumberjack && lumberjack.BlocksMovement), delta);
             Vector3 position = doll.Position;
             if (doll.Grounded || climbing || recovering) groundHeight = position.y;
             bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;

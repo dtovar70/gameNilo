@@ -6,25 +6,34 @@ namespace GameTwo
 {
     public sealed class ForestRootTrap : MonoBehaviour
     {
-        enum State { Ready, Rolling, Released }
+        enum State { Ready, Approaching, Pushing, Rolling, Released }
 
         static readonly Vector3 Place = new Vector3(7.08f, .021f, 0f);
         static readonly Vector3 NetRelease = new Vector3(0f, 1.83f, 0f);
         const float RollRadius = .309f;
         const float RetractionTime = .59f;
+        const float StoneYields = 26f / 24f;
+        const float StoneHandoff = 32f / 24f;
+        const float ClearAt = 16f / 24f;
+        const float ShapeScale = 1.19f;
         ForestOpening forest;
         Transform set, net, counterweight, plate, trailClue;
         Rigidbody stone;
         Collider netBlocker, pressureZone;
         Vector3 start, netRest, weightRest, plateRest;
+        Vector3 support;
         Quaternion startRotation, plateRotation;
         Vector3 netScale, heldVelocity, heldSpin;
         AudioSource sound;
+        Light pushLight;
         AudioClip pushSound, releaseSound;
+        AnimationClip retraction;
         Material surface;
         State state;
         bool physicsPaused;
-        float elapsed;
+        bool posing;
+        float elapsed, pushTime;
+        internal bool BlocksMovement => state == State.Approaching || posing;
 
         internal static ForestRootTrap Create(ForestOpening owner)
         {
@@ -52,6 +61,8 @@ namespace GameTwo
             plateRotation = plate.rotation;
             start = transform.position;
             startRotation = transform.rotation;
+            support = start - new Vector3(.607f, .551f, .008f) * ShapeScale;
+            retraction = Resources.Load<AnimationClip>("Claro/RetraerRed");
 
             MeshFilter ramp = Find(set, "Pendiente_Malla").GetComponent<MeshFilter>();
             MeshCollider rampCollider = ramp.gameObject.AddComponent<MeshCollider>();
@@ -81,9 +92,12 @@ namespace GameTwo
             foreach (Renderer part in set.GetComponentsInChildren<Renderer>())
                 part.sharedMaterial = surface;
 
-            AddFill(set, "Reflejo frío sobre la piedra", new Vector3(1.19f,1.44f,-1.17f), .84f, 3.35f);
+            AddFill(set, "Reflejo frío sobre la piedra", new Vector3(1.19f,1.44f,-1.17f), .70f, 3.35f);
             AddFill(set, "Recorte frío del paso", new Vector3(3.85f,1.72f,-1.24f), .61f, 4.10f);
+            pushLight = AddFill(set, "Luz rasante sobre manos y piedra", new Vector3(.21f, 1.16f, -.31f), 0f, 1.83f);
+            pushLight.enabled = false;
             PlaceTrailClue(owner.transform);
+            PlaceExitMarker(owner.transform);
 
             var listener = new GameObject("Cuerda y piedra");
             listener.transform.SetParent(set, false);
@@ -118,6 +132,16 @@ namespace GameTwo
                 }
             }
 
+            if (posing)
+            {
+                float moment = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pushTime / .32f)) *
+                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.35f, 2.08f, pushTime)));
+                Vector3 normal = camera + rotation * Vector3.forward * Vector3.Distance(camera, player);
+                camera += new Vector3(.42f, .25f, 1.46f) * moment;
+                rotation = Quaternion.LookRotation(Vector3.Lerp(normal, support + new Vector3(.52f, .63f, 0f),
+                    .57f * moment) - camera);
+            }
+
             float intoPass = player.x - Place.x;
             float arrival = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3.04f, 4.83f, intoPass));
             float departure = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5.82f, 7.17f, intoPass));
@@ -130,24 +154,65 @@ namespace GameTwo
             rotation = Quaternion.LookRotation(focus - camera);
         }
 
-        internal void Advance(Vector3 player, bool grounded, bool use, float dt)
+        internal void Advance(LaundryDoll player, bool use, float dt)
         {
             if (dt <= 0f) return;
-            if (use && grounded && CanPush(player))
+            pushLight.enabled = posing;
+            if (posing)
+                pushLight.intensity = .63f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pushTime / .20f)) *
+                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.45f, 2.08f, pushTime)));
+            if (use && player.Grounded && CanPush(player.Position))
             {
                 elapsed = 0f;
-                state = State.Rolling;
-                stone.isKinematic = false;
-                stone.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-                stone.linearVelocity = new Vector3(1.58f, 0f, 0f);
-                Play(pushSound, start);
+                if (player.StonePushDuration > StoneHandoff) state = State.Approaching;
+                else StartRolling(0f);
             }
-            elapsed += dt;
+            if (state == State.Approaching)
+            {
+                elapsed += dt;
+                Vector3 step = support - player.Position;
+                Vector2 input = new Vector2(step.x, step.z / .71f);
+                if (input.sqrMagnitude <= .035f * .035f && player.Grounded)
+                {
+                    state = State.Pushing;
+                    posing = true;
+                    pushTime = 0f;
+                    player.BeginStonePush();
+                }
+                else if (elapsed > 1.6f) ResetStone();
+                else player.Move(Vector2.ClampMagnitude(input * 5.8f, 1f), false, false, false, false, dt);
+                return;
+            }
+
+            if (posing)
+            {
+                pushTime = Mathf.Min(player.StonePushDuration, pushTime + dt);
+                player.SampleStonePush(pushTime, support);
+                if (state == State.Pushing)
+                {
+                    float travel = PushTravel(pushTime);
+                    stone.position = StonePath(travel);
+                    stone.rotation = Quaternion.AngleAxis(-travel * Mathf.Rad2Deg / RollRadius, Vector3.forward) * startRotation;
+                    if (pushTime >= StoneYields && pushTime - dt < StoneYields) Play(pushSound, start);
+                    if (pushTime >= StoneHandoff) StartRolling(travel);
+                }
+                if (pushTime >= player.StonePushDuration) posing = false;
+            }
+
+            if (state == State.Rolling || state == State.Released) elapsed += dt;
             if (state == State.Rolling &&
                 (elapsed > 5.4f || stone.position.y < Place.y - .52f || Mathf.Abs(stone.position.z - start.z) > 1.22f))
                 ResetStone();
-            if (state != State.Released || elapsed - dt >= RetractionTime) return;
+            if (state != State.Released) return;
 
+            if (retraction)
+            {
+                if (elapsed - dt <= retraction.length)
+                    retraction.SampleAnimation(set.gameObject, Mathf.Min(elapsed, retraction.length));
+                if (elapsed >= ClearAt && netBlocker.enabled) netBlocker.enabled = false;
+                return;
+            }
+            if (elapsed - dt >= RetractionTime) return;
             float lift = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / RetractionTime));
             net.position = netRest + NetRelease * lift;
             net.localScale = new Vector3(netScale.x, netScale.y * Mathf.Lerp(1f, .22f, lift), netScale.z);
@@ -157,10 +222,34 @@ namespace GameTwo
             if (lift >= .92f && netBlocker.enabled) netBlocker.enabled = false;
         }
 
+        static float PushTravel(float time)
+        {
+            float release = Mathf.Clamp01(Mathf.InverseLerp(StoneYields - 1f / 24f, StoneHandoff, time));
+            return .087f * ShapeScale * release * release;
+        }
+
+        Vector3 StonePath(float travel) => start + new Vector3(travel, -.144f * travel, 0f);
+
+        void StartRolling(float travel)
+        {
+            elapsed = 0f;
+            state = State.Rolling;
+            stone.isKinematic = false;
+            stone.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            stone.linearVelocity = new Vector3(1.58f, -.14f, 0f);
+            if (travel > 0f) stone.angularVelocity = Vector3.back * (1.58f / RollRadius);
+            else Play(pushSound, start);
+        }
+
+        internal void CancelPush()
+        {
+            if (state == State.Approaching || state == State.Pushing) ResetStone();
+            posing = false;
+        }
 
         void FixedUpdate()
         {
-            if (!forest || !stone || state == State.Ready) return;
+            if (!forest || !stone || state != State.Rolling && state != State.Released) return;
             bool paused = !forest.CanAdvanceWorld;
             if (paused == physicsPaused) return;
             physicsPaused = paused;
@@ -193,17 +282,20 @@ namespace GameTwo
         bool CanPush(Vector3 player)
         {
             Vector3 from = player - start;
-            return state == State.Ready && from.x > -1.07f && from.x < .27f && Mathf.Abs(from.y) < 1.1f &&
+            return state == State.Ready && from.x > -1.07f && from.x < -.29f && Mathf.Abs(from.y) < 1.1f &&
                 new Vector2(from.x, from.z).sqrMagnitude < 1.12f * 1.12f;
         }
 
         void ResetStone()
         {
             state = State.Ready;
+            posing = false;
             elapsed = 0f;
             physicsPaused = false;
             stone.collisionDetectionMode = CollisionDetectionMode.Discrete;
             stone.isKinematic = true;
+            stone.linearDamping = .11f;
+            stone.angularDamping = .065f;
             stone.position = start;
             stone.rotation = startRotation;
         }
@@ -244,7 +336,30 @@ namespace GameTwo
             }
         }
 
-        static void AddFill(Transform parent, string name, Vector3 point, float intensity, float range)
+        void PlaceExitMarker(Transform parent)
+        {
+            var model = Resources.Load<GameObject>("Claro/TroncoMarcado");
+            if (!model) return;
+
+            Vector3 position = new Vector3(14.29f, 0f, 1.40f);
+            if (Physics.Raycast(position + Vector3.up * 2.4f, Vector3.down, out RaycastHit ground,
+                4f, 1, QueryTriggerInteraction.Ignore))
+                position.y = ground.point.y;
+            Transform tree = new GameObject("Salida del segundo claro · Marca de servicio").transform;
+            tree.SetParent(parent, false);
+            tree.SetPositionAndRotation(position, Quaternion.Euler(0f, 7f, 0f));
+            Instantiate(model, tree, false);
+            foreach (Renderer part in tree.GetComponentsInChildren<Renderer>())
+                part.sharedMaterial = surface;
+            BoxCollider stem = tree.gameObject.AddComponent<BoxCollider>();
+            stem.center = new Vector3(0f, 1.08f, .01f);
+            stem.size = new Vector3(.47f, 2.16f, .48f);
+
+            ForestServicePlate.Place(tree, new Vector3(.01f, 1.31f, -.321f), Quaternion.Euler(-3f, -13f, -5f), 1.08f);
+            AddFill(tree, "Reflejo tenue sobre el cuño", new Vector3(-.44f, 1.74f, -.97f), 1.32f, 2.85f);
+        }
+
+        static Light AddFill(Transform parent, string name, Vector3 point, float intensity, float range)
         {
             var holder = new GameObject(name);
             holder.transform.SetParent(parent, false);
@@ -255,6 +370,7 @@ namespace GameTwo
             light.range = range;
             light.intensity = intensity;
             light.shadows = LightShadows.None;
+            return light;
         }
 
         void Play(AudioClip clip, Vector3 point)
