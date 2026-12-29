@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 586 250" width="1172" height="500">
+  <title>Nilo</title>
+  <desc>Cuatro letras talladas a mano con remates desiguales y fisuras finas.</desc>
+  <defs>
+    <g id="letras">
+      <path d="M24 44 Q40 40 54 31 C72 57 106 123 130 153 C131 105 126 57 134 37 Q145 35 155 22 L159 23 C146 55 148 124 146 179 Q146 197 152 209 L142 216 C109 181 75 122 53 83 C53 126 55 175 60 193 Q64 202 76 205 L76 210 Q53 211 32 222 L27 219 Q39 207 40 192 C43 159 36 75 35 58 Q34 51 24 48 Z"/>
+      <path d="M184 32 C208 37 230 29 251 32 L248 39 Q234 41 232 51 C227 89 229 163 227 194 Q230 208 246 208 L248 214 C226 212 202 215 180 223 L180 218 Q197 211 199 199 C203 166 202 99 202 58 Q202 43 186 40 Z"/>
+      <path d="M281 37 Q307 39 339 28 L338 35 Q320 41 317 59 C313 92 313 140 309 191 C325 197 348 196 367 185 Q381 177 392 155 L396 155 C394 174 383 201 370 221 Q339 213 309 213 Q292 213 269 218 L272 212 Q287 205 287 187 C289 151 286 86 290 61 Q295 47 281 43 Z"/>
+      <path fill-rule="evenodd" d="M506 24 C546 17 567 49 570 103 C573 150 556 214 511 225 C469 235 430 213 423 152 C414 93 444 32 506 24 Z M506 40 C476 39 450 79 449 133 C448 182 464 216 495 211 C528 209 543 156 543 112 C544 70 529 35 506 40 Z"/>
+    </g>
+    <linearGradient id="hueso" x1="0" y1="36" x2="0" y2="227" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#dbe0d0"/>
+      <stop offset=".42" stop-color="#d0d6c7"/>
+      <stop offset=".81" stop-color="#b9c4b8"/>
+      <stop offset="1" stop-color="#9eada5"/>
+    </linearGradient>
+    <pattern id="fibra" width="32" height="29" patternUnits="userSpaceOnUse">
+      <path d="M4 1l1 9m3 13 1 5m12-27-1 4m6 7 1 5m-12-2v4m14 6v3" stroke="#506460" stroke-opacity=".32" stroke-width="1.05"/>
+      <path d="m15 4 .5 2m9 16-.5 5m-19-10v3m21-15v2m-14 16v2" stroke="#f4f3df" stroke-opacity=".4" stroke-width="1.1"/>
+    </pattern>
+    <clipPath id="recorte">
+      <use xlink:href="#letras"/>
+    </clipPath>
+  </defs>
+  <use xlink:href="#letras" transform="translate(1 4)" fill="#03080d" opacity=".76" stroke="#03080d" stroke-width="3.1" stroke-linejoin="round"/>
+  <use xlink:href="#letras" fill="url(#hueso)"/>
+  <use xlink:href="#letras" fill="url(#fibra)"/>
+  <g clip-path="url(#recorte)">
+    <path d="m26 42 16 4 7 8 6 2-9-15-2-3Z m6 128 11 9 2 16 2-9-2-12-12-11Z m89-17 12 13 1 9 8 11-6-17-8-15Z m199-83-6 14-1 29-3-26 6-16Z m-37 119 8 7 1 14 2-17-8-8Z m103-16-13 9-5 12 10-12 12-3Z m53-87 3 7-5 17 2 11-6-10 4-19Z m78 126-8-7-6 1 6-6 10 10Z m48-88-9-7-3 5-4-10 9 1Z m-363 5 6 14-1 22 4-23-4-9Z m30-95-4 12-4 2 1-13Z" fill="#344945" opacity=".72"/>
+    <path d="M38 58 C43 77 44 113 45 131 M137 51 Q134 86 136 104 M208 59 Q207 108 209 120 M297 68 Q294 104 297 114 M468 57 Q452 80 449 110 M555 134 Q549 164 537 183" fill="none" stroke="#f1efdf" stroke-opacity=".46" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
+</svg>

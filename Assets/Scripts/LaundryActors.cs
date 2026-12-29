@@ -18,14 +18,17 @@ namespace GameTwo
         const float JumpSpeed = 6.45f;
         const float StandingHeight = 1.22f;
         const float CoverHeight = .73f;
+        internal static readonly Vector2 PathDepth = new Vector2(-2.25f, 2.25f);
         readonly NiloVisual visual;
+        readonly Func<float, Vector2> depthAt;
         float rise;
         Vector3 strideVelocity;
         bool landingJump;
 
         public LaundryDoll(Transform parent, AnimationClip wakeClip = null, Texture2D sleepingFace = null,
-            AnimationClip climbClip = null)
+            AnimationClip climbClip = null, Func<float, Vector2> depthAt = null)
         {
+            this.depthAt = depthAt;
             Root = new GameObject("Nilo").transform;
             Root.SetParent(parent, false);
             Root.gameObject.layer = 2;
@@ -60,7 +63,45 @@ namespace GameTwo
             Resize(StandingHeight);
             visual.BeginStonePush();
         }
-        public void SampleStonePush(float seconds, Vector3 support) => visual.SampleStonePush(seconds, support - Position);
+        public void SampleStonePush(float seconds, Vector3 support, Vector3 stone, float contact)
+        {
+            visual.SampleStonePush(seconds, support - Position);
+            visual.HoldStoneContact(stone, contact);
+        }
+
+        public float PushBraced(Vector3 target, Vector3 stone, float speed, float delta)
+        {
+            Resize(StandingHeight);
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            Vector3 start = Position;
+            Vector3 flat = target - start;
+            flat.y = 0f;
+            Controller.Move(Vector3.ClampMagnitude(flat, speed * delta) + Vector3.down * (2.2f * delta));
+            Vector3 moved = Position - start;
+            moved.y = 0f;
+            visual.Update(Vector2.right * .2f, moved, Grounded, false, 0f, false, false, false, delta);
+            visual.SampleBracedPush(stone, delta);
+            return Mathf.Max(0f, moved.x);
+        }
+
+        public void EndBracedPush() => visual.EndBracedPush();
+
+        public void BeginNetCapture()
+        {
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            rise = 0f;
+            visual.EndBracedPush();
+            Controller.enabled = false;
+        }
+
+        public void SampleNetCapture(Vector3 position, float delta)
+        {
+            Root.position = position;
+            visual.HoldCrouched(visual.Facing, delta);
+        }
+
         public void BeginKnockdown(Vector3 point)
         {
             strideVelocity = Vector3.zero;
@@ -151,7 +192,8 @@ namespace GameTwo
             if (planting) strideVelocity = Vector3.zero;
             Vector3 displacement = (strideVelocity + Vector3.up * rise) * dt;
             Vector3 start = Position;
-            displacement.z = Mathf.Clamp(start.z + displacement.z, -2.25f, 2.25f) - start.z;
+            Vector2 lane = depthAt?.Invoke(start.x + displacement.x) ?? PathDepth;
+            displacement.z = Mathf.Clamp(start.z + displacement.z, lane.x, lane.y) - start.z;
             Controller.Move(displacement);
 
             Vector3 moved = Position - start;

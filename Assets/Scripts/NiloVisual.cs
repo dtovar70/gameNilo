@@ -23,6 +23,7 @@ namespace GameTwo
         readonly AnimationClipPlayable wake;
         readonly AnimationClipPlayable climb;
         readonly AnimationClipPlayable stonePush;
+        readonly PushArm leftArm, rightArm;
         readonly int climbInput;
         readonly int stonePushInput;
         readonly float[] pushEntryWeights;
@@ -37,6 +38,7 @@ namespace GameTwo
         bool carryingLantern;
         double gaitPhase = StartingGaitPhase;
         float breathPhase;
+        float braceWeight;
         Quaternion facing = Quaternion.Euler(0, 106f, 0);
         public Vector3 Facing => facing * Vector3.forward;
         public Transform LanternGrip { get; }
@@ -50,6 +52,11 @@ namespace GameTwo
         Quaternion defeatEntryFacing;
         Quaternion pushEntryFacing;
         readonly float[] defeatEntryWeights;
+
+        struct PushArm
+        {
+            public Transform Shoulder, Elbow, Wrist;
+        }
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
         {
@@ -67,6 +74,14 @@ namespace GameTwo
             spine = Array.Find(skeleton, bone => bone.name == "Columna");
             chest = Array.Find(skeleton, bone => bone.name == "Pecho");
             LanternGrip = Array.Find(skeleton, bone => bone.name == "Farola.Anclaje");
+            leftArm = FindArm("L");
+            rightArm = FindArm("R");
+            PushArm FindArm(string side) => new PushArm
+            {
+                Shoulder = Array.Find(skeleton, bone => bone.name == "Brazo." + side),
+                Elbow = Array.Find(skeleton, bone => bone.name == "Antebrazo." + side),
+                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side)
+            };
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -193,6 +208,7 @@ namespace GameTwo
 
         public void BeginStonePush()
         {
+            EndBracedPush();
             pushEntryFacing = pivot.localRotation;
             facing = Quaternion.Euler(0f, 90f, 0f);
             for (int i = 0; i < pushEntryWeights.Length; i++)
@@ -209,6 +225,45 @@ namespace GameTwo
                 mixer.SetInputWeight(i, i == stonePushInput ? blend : pushEntryWeights[i] * (1f - blend));
             stonePush.SetTime(Mathf.Min(seconds, StonePushDuration));
             graph.Evaluate(0f);
+        }
+
+        public void SampleBracedPush(Vector3 stone, float delta)
+        {
+            braceWeight = Mathf.MoveTowards(braceWeight, 1f, delta * 6f);
+            if (spine) spine.rotation = Quaternion.AngleAxis(23f * braceWeight, pivot.right) * spine.rotation;
+            if (chest) chest.rotation = Quaternion.AngleAxis(6f * braceWeight, pivot.right) * chest.rotation;
+            HoldStoneContact(stone, braceWeight);
+        }
+
+        public void EndBracedPush() => braceWeight = 0f;
+
+        public void HoldStoneContact(Vector3 stone, float weight)
+        {
+            if (weight <= 0f) return;
+            Vector3 forward = Vector3.right;
+            Vector3 side = Vector3.back;
+            PlacePalm(leftArm);
+            PlacePalm(rightArm);
+
+            void PlacePalm(PushArm arm)
+            {
+                if (!arm.Shoulder || !arm.Elbow || !arm.Wrist) return;
+                Vector3 shoulder = arm.Shoulder.position;
+                float sign = Mathf.Sign(Vector3.Dot(shoulder - pivot.position, side));
+                Vector3 target = stone - forward * .265f + Vector3.up * .199f + sign * side * .133f;
+                Vector3 reach = Vector3.Lerp(arm.Wrist.position, target, weight) - shoulder;
+                float a = Vector3.Distance(shoulder, arm.Elbow.position);
+                float b = Vector3.Distance(arm.Elbow.position, arm.Wrist.position);
+                float length = Mathf.Clamp(reach.magnitude, Mathf.Abs(a - b) + .01f, a + b - .012f);
+                Vector3 direction = reach.normalized;
+                Vector3 bend = Vector3.ProjectOnPlane(Vector3.down + side * (.44f * sign), direction).normalized;
+                float along = (a * a - b * b + length * length) / (2f * length);
+                Vector3 elbow = shoulder + direction * along + bend * Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
+                arm.Shoulder.rotation = Quaternion.FromToRotation(arm.Elbow.position - shoulder, elbow - shoulder) *
+                    arm.Shoulder.rotation;
+                arm.Elbow.rotation = Quaternion.FromToRotation(arm.Wrist.position - arm.Elbow.position,
+                    shoulder + direction * length - arm.Elbow.position) * arm.Elbow.rotation;
+            }
         }
 
         public void PickUp(Vector3 toward)
@@ -263,6 +318,7 @@ namespace GameTwo
 
         public void Reset()
         {
+            EndBracedPush();
             pickingUp = false;
             gaitPhase = StartingGaitPhase;
             pivot.localPosition = Vector3.zero;

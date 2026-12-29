@@ -6,121 +6,146 @@ namespace GameTwo
 {
     public sealed class ForestRootTrap : MonoBehaviour
     {
-        enum State { Ready, Approaching, Pushing, Rolling, Released }
+        enum State { Ready, Aligning, Braced, Rolling, Spent }
 
-        static readonly Vector3 Place = new Vector3(7.08f, .021f, 0f);
-        static readonly Vector3 NetRelease = new Vector3(0f, 1.83f, 0f);
-        const float RollRadius = .309f;
-        const float RetractionTime = .59f;
+        static readonly Vector3 TrapSite = new Vector3(11.72f, .044f, .28f);
+        static readonly Vector3 FormerRootSite = new Vector3(7.08f, .021f, 0f);
+        const float StoneStart = 5.83f;
+        const float ReleasePoint = 8.48f;
+        const float Radius = .309f;
+        const float GripDistance = .724f;
+        const float LaunchStart = .94f;
         const float StoneYields = 26f / 24f;
         const float StoneHandoff = 32f / 24f;
-        const float ClearAt = 16f / 24f;
-        const float ShapeScale = 1.19f;
+
         ForestOpening forest;
-        Transform set, net, counterweight, plate, trailClue;
+        Transform set, trailClue;
+        TrapCapture capture;
         Rigidbody stone;
-        Collider netBlocker, pressureZone;
-        Vector3 start, netRest, weightRest, plateRest;
-        Vector3 support;
-        Quaternion startRotation, plateRotation;
-        Vector3 netScale, heldVelocity, heldSpin;
+        Vector3 start, launchPosition, heldVelocity, heldSpin;
+        Quaternion startRotation, launchRotation;
         AudioSource sound;
         Light pushLight;
         AudioClip pushSound, releaseSound;
-        AnimationClip retraction;
         Material surface;
         State state;
-        bool physicsPaused;
-        bool posing;
-        float elapsed, pushTime;
-        internal bool BlocksMovement => state == State.Approaching || posing;
+        bool launching, physicsPaused;
+        float elapsed, launchTime;
 
-        internal static ForestRootTrap Create(ForestOpening owner)
+        internal bool BlocksMovement => (capture && capture.HoldsPlayer) || state == State.Aligning ||
+            state == State.Braced || launching;
+        internal float HitFade => capture ? capture.Fade : 0f;
+        internal bool Restarted { get; private set; }
+
+        internal static ForestRootTrap Create(ForestOpening owner, LaundryDoll player, Mesh leafMesh, Material leafMaterial)
         {
-            var model = Resources.Load<GameObject>("Claro/PasoDeRaices");
-            if (!model) return null;
-            Transform set = Instantiate(model, Place, Quaternion.identity, owner.transform).transform;
-            set.name = "Claro · Paso de las raíces";
-            Transform boulder = Find(set, "Piedra_Empujable");
-            var puzzle = boulder.gameObject.AddComponent<ForestRootTrap>();
-            puzzle.Configure(owner, set);
+            var net = Resources.Load<GameObject>("Claro/RedDeCaptura");
+            var earlier = Resources.Load<GameObject>("Claro/PasoDeRaices");
+            if (!net || !earlier)
+            {
+                Debug.LogError("Falta el modelo de la red o la piedra en los recursos del claro.");
+                return null;
+            }
+            Transform set = Instantiate(net, TrapSite, Quaternion.identity, owner.transform).transform;
+            set.name = "Claro · Red de captura";
+            var puzzle = set.gameObject.AddComponent<ForestRootTrap>();
+            puzzle.Configure(owner, player, earlier.transform, leafMesh, leafMaterial);
             return puzzle;
         }
 
-        void Configure(ForestOpening owner, Transform scenery)
+        void Configure(ForestOpening owner, LaundryDoll player, Transform earlier, Mesh leafMesh, Material leafMaterial)
         {
             forest = owner;
-            set = scenery;
-            net = Find(set, "Trampa_Red");
-            counterweight = Find(set, "Contrapeso_Animado");
-            plate = Find(set, "Tablilla_Sensor");
-            netRest = net.position;
-            netScale = net.localScale;
-            weightRest = counterweight.position;
-            plateRest = plate.position;
-            plateRotation = plate.rotation;
-            start = transform.position;
-            startRotation = transform.rotation;
-            support = start - new Vector3(.607f, .551f, .008f) * ShapeScale;
-            retraction = Resources.Load<AnimationClip>("Claro/RetraerRed");
-
-            MeshFilter ramp = Find(set, "Pendiente_Malla").GetComponent<MeshFilter>();
-            MeshCollider rampCollider = ramp.gameObject.AddComponent<MeshCollider>();
-            rampCollider.sharedMesh = ramp.sharedMesh;
-            // These caps follow the two bulky trunk bases at the throat of the path.
-            Solid("Pie de la raíz cercana", new Vector3(4.36f, .68f, -1.68f),
-                new Vector3(.94f, 1.62f, 1.34f));
-            Solid("Pie de la raíz lejana", new Vector3(4.37f, 1.12f, 1.66f),
-                new Vector3(.96f, 2.54f, 1.25f));
-            netBlocker = Solid("Paso cerrado por la red", new Vector3(4.34f, 1.07f, .035f),
-                new Vector3(.19f, 2.62f, 2.06f));
-            pressureZone = Solid("Sensor de la tablilla", new Vector3(4.01f, .30f, .425f),
-                new Vector3(.16f, .58f, .75f));
-            pressureZone.isTrigger = true;
-
-            SphereCollider shape = gameObject.AddComponent<SphereCollider>();
-            shape.radius = RollRadius;
-            Physics.IgnoreCollision(shape, netBlocker);
-            stone = gameObject.AddComponent<Rigidbody>();
-            stone.mass = 12f;
-            stone.interpolation = RigidbodyInterpolation.Interpolate;
-            stone.linearDamping = .11f;
-            stone.angularDamping = .065f;
-            stone.isKinematic = true;
-            // Only the loose stone responds to the plate, independently of the player controller.
+            set = transform;
             surface = new Material(Resources.Load<Shader>("Claro/CortezaDelClaro"));
             foreach (Renderer part in set.GetComponentsInChildren<Renderer>())
                 part.sharedMaterial = surface;
 
-            AddFill(set, "Reflejo frío sobre la piedra", new Vector3(1.19f,1.44f,-1.17f), .70f, 3.35f);
-            AddFill(set, "Recorte frío del paso", new Vector3(3.85f,1.72f,-1.24f), .61f, 4.10f);
-            pushLight = AddFill(set, "Luz rasante sobre manos y piedra", new Vector3(.21f, 1.16f, -.31f), 0f, 1.83f);
-            pushLight.enabled = false;
-            PlaceTrailClue(owner.transform);
-            PlaceExitMarker(owner.transform);
+            var ramp = set.Find("Rodada").GetComponent<MeshFilter>();
+            if (Physics.Raycast(TrapSite + Vector3.up, Vector3.down, out RaycastHit soil, 2f, 1,
+                QueryTriggerInteraction.Ignore) && soil.collider.TryGetComponent(out MeshRenderer groundRenderer))
+                ramp.GetComponent<MeshRenderer>().sharedMaterial = groundRenderer.sharedMaterial;
+            ramp.gameObject.AddComponent<MeshCollider>().sharedMesh = ramp.sharedMesh;
 
-            var listener = new GameObject("Cuerda y piedra");
+            var oldRoot = Find(earlier, "Raiz_Frente");
+            Transform root = Instantiate(oldRoot, set);
+            root.position = FormerRootSite + oldRoot.localPosition;
+            root.name = "Raíz baja del borde cercano";
+            foreach (Renderer part in root.GetComponentsInChildren<Renderer>()) part.sharedMaterial = surface;
+            AddRootFoot("Pie de la raíz cercana", new Vector3(11.52f, .44f, -1.73f), new Vector3(1.02f, 1.04f, 1.21f));
+            AddRootFoot("Pie de la rama lejana", new Vector3(12.21f, .55f, 1.99f), new Vector3(1.06f, 1.20f, .94f));
+            Physics.SyncTransforms();
+
+            Transform rock = Instantiate(Find(earlier, "Piedra_Empujable"), set);
+            rock.name = "Piedra_Empujable";
+            rock.gameObject.tag = "Throwable";
+            rock.gameObject.layer = 2;
+            start = new Vector3(StoneStart, GroundAt(StoneStart, TrapSite.z) + Radius + .014f, TrapSite.z);
+            startRotation = rock.rotation;
+            rock.position = start;
+            foreach (Renderer part in rock.GetComponentsInChildren<Renderer>()) part.sharedMaterial = surface;
+
+            SphereCollider collider = rock.gameObject.AddComponent<SphereCollider>();
+            collider.radius = Radius;
+            Physics.IgnoreCollision(collider, player.Controller);
+            stone = rock.gameObject.AddComponent<Rigidbody>();
+            stone.mass = 12f;
+            stone.interpolation = RigidbodyInterpolation.Interpolate;
+            stone.angularDamping = .076f;
+            stone.linearDamping = .10f;
+            stone.isKinematic = true;
+
+            var listener = new GameObject("Piedra y cuerdas del claro");
             listener.transform.SetParent(set, false);
             sound = listener.AddComponent<AudioSource>();
             sound.playOnAwake = false;
-            sound.spatialBlend = .82f;
+            sound.spatialBlend = .78f;
             sound.minDistance = 1.55f;
-            sound.maxDistance = 15f;
+            sound.maxDistance = 18f;
             sound.dopplerLevel = 0f;
             pushSound = LaundryAudio.Grain("Piedra contra tierra húmeda", .42f, 638, 375, .39f, 57);
-            releaseSound = LaundryAudio.Grain("Red que se recoge", .65f, 721, 1580, .51f, 205);
+            releaseSound = LaundryAudio.Grain("Tensión de la cuerda y hojas", .65f, 721, 1580, .51f, 205);
+
+            var trigger = new GameObject("Huella de la red");
+            trigger.transform.SetParent(set, false);
+            capture = trigger.AddComponent<TrapCapture>();
+            var retry = new Vector3(4.43f, GroundAt(4.43f, .06f) + .028f, .06f);
+            capture.Configure(owner, player, set, retry, leafMesh, leafMaterial, point => Play(releaseSound, point));
+
+            AddFill(set, "Reflejo sobre la rodada", new Vector3(-5.68f, 1.64f, -1.48f), .58f, 3.55f);
+            pushLight = AddFill(set, "Luz rasante del empuje", new Vector3(-4.85f, 1.22f, -.74f), 0f, 2.20f);
+            pushLight.enabled = false;
+            PlaceTrailClue(owner.transform);
+            PlaceExitMarker(owner.transform);
         }
 
-        internal string ActionLabel(Vector3 player) => CanPush(player)
-            ? Localize("Empujar piedra", "Push stone")
+        internal string ActionLabel(Vector3 player)
+        {
+            if (state == State.Braced)
+                return AtRelease ? Localize("Lanzar piedra", "Release stone") : Localize("Soltar piedra", "Let go");
+            return CanPush(player) ? Localize("Empujar piedra", "Push stone") : null;
+        }
+
+        internal string Hint => state == State.Braced && !AtRelease
+            ? Localize("Avanza para empujar la piedra", "Move forward to push the stone")
             : null;
+
+        bool AtRelease => stone.position.x >= ReleasePoint - .017f;
+
+        bool CanPush(Vector3 player)
+        {
+            if (state != State.Ready || !capture.Armed) return false;
+            Vector3 offset = player - stone.position;
+            return offset.x > -1.24f && offset.x < -.25f && Mathf.Abs(offset.y) < 1.20f &&
+                Mathf.Abs(offset.z) < .67f;
+        }
 
         internal void FrameCrossing(Vector3 player, ref Vector3 camera, ref Quaternion rotation)
         {
             if (trailClue)
             {
-                float approach = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-1.24f, .98f, player.x));
-                float pastClue = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.85f, 5.55f, player.x));
+                float approach = Ease(-1.24f, .98f, player.x);
+                float pastClue = Ease(2.85f, 5.55f, player.x);
                 float weight = approach * (1f - pastClue);
                 if (weight > .001f)
                 {
@@ -132,126 +157,167 @@ namespace GameTwo
                 }
             }
 
-            if (posing)
-            {
-                float moment = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pushTime / .32f)) *
-                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.35f, 2.08f, pushTime)));
-                Vector3 normal = camera + rotation * Vector3.forward * Vector3.Distance(camera, player);
-                camera += new Vector3(.42f, .25f, 1.46f) * moment;
-                rotation = Quaternion.LookRotation(Vector3.Lerp(normal, support + new Vector3(.52f, .63f, 0f),
-                    .57f * moment) - camera);
-            }
-
-            float intoPass = player.x - Place.x;
-            float arrival = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3.04f, 4.83f, intoPass));
-            float departure = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5.82f, 7.17f, intoPass));
-            float shift = 3.32f * arrival * (1f - departure);
-            if (shift <= .001f) return;
+            float nearRoots = Ease(10.00f, 11.16f, player.x) * (1f - Ease(13.20f, 14.21f, player.x));
             Vector3 forward = rotation * Vector3.forward;
-            float focusDistance = Mathf.Max(3f, Vector3.Dot(player - camera, forward));
-            Vector3 focus = camera + forward * focusDistance;
-            camera += Vector3.right * shift;
+            Vector3 focus = camera + forward * Mathf.Max(3f, Vector3.Dot(player - camera, forward));
+            camera.x += 2.30f * nearRoots;
+            float reveal = capture.FrameWeight * (1f - Ease(13.05f, 15.85f, player.x));
+            camera += new Vector3(.35f, .72f, -1.34f) * reveal;
+            focus = Vector3.Lerp(focus, capture.Center + new Vector3(.30f, 1.76f, 0f), reveal * .75f);
             rotation = Quaternion.LookRotation(focus - camera);
         }
 
-        internal void Advance(LaundryDoll player, bool use, float dt)
+        internal void Advance(LaundryDoll player, Vector2 input, bool use, float dt)
         {
+            Restarted = false;
             if (dt <= 0f) return;
-            pushLight.enabled = posing;
-            if (posing)
-                pushLight.intensity = .63f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(pushTime / .20f)) *
-                    (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.45f, 2.08f, pushTime)));
-            if (use && player.Grounded && CanPush(player.Position))
+            if (capture.Advance(dt))
+            {
+                ResetStone();
+                Restarted = true;
+                return;
+            }
+            if (capture.HoldsPlayer) return;
+
+            pushLight.enabled = state == State.Braced || launching;
+            if (pushLight.enabled)
+            {
+                pushLight.transform.position = player.Position + new Vector3(.24f,1.06f,-.79f);
+                pushLight.intensity = .42f;
+            }
+            if (launching)
+            {
+                AdvanceLaunch(player, dt);
+                if (state == State.Braced) return;
+            }
+
+            switch (state)
+            {
+                case State.Ready:
+                    if (use && player.Grounded && CanPush(player.Position))
+                    {
+                        Physics.IgnoreCollision(stone.GetComponent<SphereCollider>(), player.Controller);
+                        elapsed = 0f;
+                        state = State.Aligning;
+                    }
+                    break;
+                case State.Aligning:
+                    Align(player, dt);
+                    break;
+                case State.Braced:
+                    if (use && AtRelease) BeginLaunch(player);
+                    else if (use || input.x < -.24f || !capture.Armed) CancelPush(player);
+                    else PushAlong(player, Mathf.Clamp01(input.x), dt);
+                    break;
+                case State.Rolling:
+                    if (!capture.Armed)
+                        state = State.Spent;
+                    else if ((elapsed += dt) > 4.2f || stone.position.y < TrapSite.y - .48f ||
+                        Mathf.Abs(stone.position.z - TrapSite.z) > 1.45f)
+                        ResetStone();
+                    break;
+            }
+        }
+
+        void Align(LaundryDoll player, float dt)
+        {
+            Vector3 step = GripPoint() - player.Position;
+            Vector2 direction = new Vector2(step.x, step.z / .71f);
+            if (direction.sqrMagnitude < .033f * .033f && player.Grounded)
+            {
+                state = State.Braced;
+                player.PushBraced(player.Position, stone.position, 0f, dt);
+            }
+            else if ((elapsed += dt) > 2f) state = State.Ready;
+            else player.Move(Vector2.ClampMagnitude(direction * 6.1f, 1f), false, false, false, false, dt);
+        }
+
+        void PushAlong(LaundryDoll player, float amount, float dt)
+        {
+            float available = Mathf.Max(0f, ReleasePoint - stone.position.x);
+            float ahead = Mathf.Min(available, amount * .97f * dt);
+            Vector3 target = GripPoint() + Vector3.right * ahead;
+            float moved = player.PushBraced(target, stone.position + Vector3.right * ahead, .98f, dt);
+            float accepted = Mathf.Min(moved, ahead);
+            if (accepted <= .0001f) return;
+            MoveStone(accepted);
+            elapsed += accepted;
+            if (elapsed >= .43f)
             {
                 elapsed = 0f;
-                if (player.StonePushDuration > StoneHandoff) state = State.Approaching;
-                else StartRolling(0f);
+                Play(pushSound, stone.position);
             }
-            if (state == State.Approaching)
-            {
-                elapsed += dt;
-                Vector3 step = support - player.Position;
-                Vector2 input = new Vector2(step.x, step.z / .71f);
-                if (input.sqrMagnitude <= .035f * .035f && player.Grounded)
-                {
-                    state = State.Pushing;
-                    posing = true;
-                    pushTime = 0f;
-                    player.BeginStonePush();
-                }
-                else if (elapsed > 1.6f) ResetStone();
-                else player.Move(Vector2.ClampMagnitude(input * 5.8f, 1f), false, false, false, false, dt);
-                return;
-            }
-
-            if (posing)
-            {
-                pushTime = Mathf.Min(player.StonePushDuration, pushTime + dt);
-                player.SampleStonePush(pushTime, support);
-                if (state == State.Pushing)
-                {
-                    float travel = PushTravel(pushTime);
-                    stone.position = StonePath(travel);
-                    stone.rotation = Quaternion.AngleAxis(-travel * Mathf.Rad2Deg / RollRadius, Vector3.forward) * startRotation;
-                    if (pushTime >= StoneYields && pushTime - dt < StoneYields) Play(pushSound, start);
-                    if (pushTime >= StoneHandoff) StartRolling(travel);
-                }
-                if (pushTime >= player.StonePushDuration) posing = false;
-            }
-
-            if (state == State.Rolling || state == State.Released) elapsed += dt;
-            if (state == State.Rolling &&
-                (elapsed > 5.4f || stone.position.y < Place.y - .52f || Mathf.Abs(stone.position.z - start.z) > 1.22f))
-                ResetStone();
-            if (state != State.Released) return;
-
-            if (retraction)
-            {
-                if (elapsed - dt <= retraction.length)
-                    retraction.SampleAnimation(set.gameObject, Mathf.Min(elapsed, retraction.length));
-                if (elapsed >= ClearAt && netBlocker.enabled) netBlocker.enabled = false;
-                return;
-            }
-            if (elapsed - dt >= RetractionTime) return;
-            float lift = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / RetractionTime));
-            net.position = netRest + NetRelease * lift;
-            net.localScale = new Vector3(netScale.x, netScale.y * Mathf.Lerp(1f, .22f, lift), netScale.z);
-            counterweight.position = weightRest - Vector3.up * (.78f * lift);
-            plate.position = plateRest - Vector3.up * (.029f * lift);
-            plate.rotation = Quaternion.AngleAxis(8f * lift, Vector3.forward) * plateRotation;
-            if (lift >= .92f && netBlocker.enabled) netBlocker.enabled = false;
         }
 
-        static float PushTravel(float time)
+        void BeginLaunch(LaundryDoll player)
         {
-            float release = Mathf.Clamp01(Mathf.InverseLerp(StoneYields - 1f / 24f, StoneHandoff, time));
-            return .087f * ShapeScale * release * release;
+            launchPosition = stone.position;
+            launchRotation = stone.rotation;
+            launchTime = LaunchStart;
+            if (player.StonePushDuration <= StoneHandoff) StartRolling();
+            else
+            {
+                launching = true;
+                player.BeginStonePush();
+            }
         }
 
-        Vector3 StonePath(float travel) => start + new Vector3(travel, -.144f * travel, 0f);
+        void AdvanceLaunch(LaundryDoll player, float dt)
+        {
+            float previous = launchTime;
+            launchTime = Mathf.Min(player.StonePushDuration, launchTime + dt);
+            player.SampleStonePush(launchTime, player.Position, stone.position,
+                1f - Ease(StoneHandoff - .1f, StoneHandoff + .16f, launchTime));
+            if (state == State.Braced)
+            {
+                float travel = .104f * Ease(StoneYields - 1f / 24f, StoneHandoff, launchTime);
+                float x = launchPosition.x + travel;
+                stone.position = new Vector3(x, GroundAt(x, TrapSite.z) + Radius + .014f, TrapSite.z);
+                stone.rotation = Quaternion.AngleAxis(-travel * Mathf.Rad2Deg / Radius, Vector3.forward) * launchRotation;
+                if (previous < StoneYields && launchTime >= StoneYields) Play(pushSound, stone.position);
+                if (launchTime >= StoneHandoff) StartRolling();
+            }
+            if (launchTime >= player.StonePushDuration) launching = false;
+        }
 
-        void StartRolling(float travel)
+        void StartRolling()
         {
             elapsed = 0f;
             state = State.Rolling;
             stone.isKinematic = false;
             stone.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
-            stone.linearVelocity = new Vector3(1.58f, -.14f, 0f);
-            if (travel > 0f) stone.angularVelocity = Vector3.back * (1.58f / RollRadius);
-            else Play(pushSound, start);
+            stone.linearVelocity = new Vector3(2.43f, -.08f, 0f);
+            stone.angularVelocity = Vector3.back * (2.43f / Radius);
         }
 
-        internal void CancelPush()
+        void MoveStone(float travel)
         {
-            if (state == State.Approaching || state == State.Pushing) ResetStone();
-            posing = false;
+            float x = stone.position.x + travel;
+            stone.position = new Vector3(x, GroundAt(x, TrapSite.z) + Radius + .014f, TrapSite.z);
+            stone.rotation = Quaternion.AngleAxis(-travel * Mathf.Rad2Deg / Radius, Vector3.forward) * stone.rotation;
+        }
+
+        Vector3 GripPoint() => stone.position - new Vector3(GripDistance, 0f, .008f);
+
+        float GroundAt(float x, float z)
+        {
+            return Physics.Raycast(new Vector3(x, 2.3f, z), Vector3.down, out RaycastHit hit, 3f, 1,
+                QueryTriggerInteraction.Ignore) ? hit.point.y : TrapSite.y;
+        }
+
+        internal void CancelPush(LaundryDoll player)
+        {
+            if (state == State.Aligning || state == State.Braced) state = State.Ready;
+            launching = false;
+            player.EndBracedPush();
         }
 
         void FixedUpdate()
         {
-            if (!forest || !stone || state != State.Rolling && state != State.Released) return;
+            if (!forest || !stone) return;
             bool paused = !forest.CanAdvanceWorld;
-            if (paused == physicsPaused) return;
+            capture.SetPaused(paused);
+            if (state != State.Rolling || paused == physicsPaused || capture.Contains(stone)) return;
             physicsPaused = paused;
             if (paused)
             {
@@ -269,46 +335,28 @@ namespace GameTwo
             }
         }
 
-        void OnTriggerEnter(Collider other)
-        {
-            if (other != pressureZone || state != State.Rolling) return;
-            state = State.Released;
-            elapsed = 0f;
-            stone.linearDamping = 2.38f;
-            stone.angularDamping = 1.05f;
-            Play(releaseSound, plateRest);
-        }
-
-        bool CanPush(Vector3 player)
-        {
-            Vector3 from = player - start;
-            return state == State.Ready && from.x > -1.07f && from.x < -.29f && Mathf.Abs(from.y) < 1.1f &&
-                new Vector2(from.x, from.z).sqrMagnitude < 1.12f * 1.12f;
-        }
-
         void ResetStone()
         {
             state = State.Ready;
-            posing = false;
+            launching = false;
             elapsed = 0f;
             physicsPaused = false;
             stone.collisionDetectionMode = CollisionDetectionMode.Discrete;
             stone.isKinematic = true;
-            stone.linearDamping = .11f;
-            stone.angularDamping = .065f;
             stone.position = start;
             stone.rotation = startRotation;
         }
 
-        Collider Solid(string name, Vector3 center, Vector3 size)
+        void AddRootFoot(string label, Vector3 point, Vector3 size)
         {
-            var holder = new GameObject(name);
-            holder.transform.SetParent(set, false);
-            holder.transform.SetPositionAndRotation(Place + center, Quaternion.identity);
-            BoxCollider box = holder.AddComponent<BoxCollider>();
-            box.size = size;
-            return box;
+            var root = new GameObject(label);
+            root.transform.SetParent(set, false);
+            root.transform.position = point;
+            root.AddComponent<BoxCollider>().size = size;
         }
+
+        static float Ease(float start, float finish, float t) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, finish, t));
 
         void PlaceTrailClue(Transform parent)
         {
@@ -326,8 +374,11 @@ namespace GameTwo
             foreach (Renderer part in trailClue.GetComponentsInChildren<Renderer>())
                 part.sharedMaterial = surface;
 
+            Transform oldNet = Find(trailClue, "Red_recogida");
+            if (oldNet) oldNet.gameObject.SetActive(false);
+
             AddFill(trailClue, "Reflejo sobre la tierra removida", new Vector3(1.65f, 1.38f, -.19f), 1.47f, 3.25f);
-            AddFill(trailClue, "Recorte de la tablilla y la red", new Vector3(3.77f, 1.64f, -.58f), 1.13f, 3.55f);
+            AddFill(trailClue, "Recorte de las marcas antiguas", new Vector3(3.77f, 1.64f, -.58f), 1.13f, 3.55f);
 
             foreach (MeshFilter mesh in trailClue.GetComponentsInChildren<MeshFilter>())
             {

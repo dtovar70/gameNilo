@@ -43,7 +43,7 @@ namespace GameTwo.Editor
 
         [MenuItem("Game 2/Compilar/Windows x64")]
         static void Windows() => Build(BuildTarget.StandaloneWindows64, BuildTargetGroup.Standalone,
-            "Builds/Windows/Lavanderia.exe");
+            "Builds/Windows/Nilo.exe");
 
         [MenuItem("Game 2/Compilar/Android APK")]
         static void Android()
@@ -55,7 +55,7 @@ namespace GameTwo.Editor
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
             EditorUserBuildSettings.buildAppBundle = false;
-            Build(BuildTarget.Android, BuildTargetGroup.Android, "Builds/Android/Lavanderia.apk");
+            Build(BuildTarget.Android, BuildTargetGroup.Android, "Builds/Android/Nilo.apk");
         }
 
         static bool InstallCheck(BuildTargetGroup group, BuildTarget target)

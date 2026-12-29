@@ -19,8 +19,11 @@ namespace GameTwo
         [SerializeField] LumberjackEncounter lumberjack;
         [SerializeField] bool simulateMobile;
 
-        static readonly Vector3 Start = new Vector3(-4.50f, .08f, -.15f);
+        static readonly Vector3 Start = new Vector3(-30.45f, .08f, -.15f);
+        // The bridge and encounter shots are authored relative to this point on the main route.
+        const float CameraAnchorX = -4.50f;
         const float PathLightLead = 1.65f;
+        const float ClearingDepth = 3.85f;
         static readonly int LeftBootContact = Shader.PropertyToID("_ForestLeftBoot");
         static readonly int RightBootContact = Shader.PropertyToID("_ForestRightBoot");
         LaundryDoll doll;
@@ -29,6 +32,7 @@ namespace GameTwo
         ForestPrologue prologue;
         ForestServiceChapter serviceChapter;
         ForestRootTrap rootTrap;
+        ForestRabbitLesson rabbitLesson;
         Vector2 cameraOffset, cameraVelocity;
         Vector3 sidePosition;
         Quaternion sideRotation;
@@ -53,7 +57,8 @@ namespace GameTwo
 
         void Awake()
         {
-            doll = new LaundryDoll(transform, wakeClip, sleepingFace, rockClimb ? rockClimb.Animation : null);
+            doll = new LaundryDoll(transform, wakeClip, sleepingFace, rockClimb ? rockClimb.Animation : null, DepthAt);
+            doll.Root.gameObject.tag = "Player";
             doll.Teleport(Start);
             if (rockClimb)
             {
@@ -66,6 +71,11 @@ namespace GameTwo
             sidePosition = view.transform.position;
             sideRotation = view.transform.rotation;
             sideField = view.fieldOfView;
+            cameraOffset.x = Start.x - CameraAnchorX;
+            Vector3 openingPosition = sidePosition + Vector3.right * cameraOffset.x;
+            Quaternion openingRotation = sideRotation;
+            FrameExploration(Start, ref openingPosition, ref openingRotation);
+            view.transform.SetPositionAndRotation(openingPosition, openingRotation);
             if (playerLight)
             {
                 pathSpotAngle = playerLight.spotAngle;
@@ -106,7 +116,11 @@ namespace GameTwo
                 prologue = new ForestPrologue(view, playerLight, doll, dreamFigure, wakeClip.length);
             }
             if (lumberjack) serviceChapter = new ForestServiceChapter(transform, lumberjack);
-            if (riverCrossing) rootTrap = ForestRootTrap.Create(this);
+            if (riverCrossing)
+            {
+                rootTrap = ForestRootTrap.Create(this, doll, leafMesh, leafMaterial);
+                rabbitLesson = ForestRabbitLesson.Create(this, doll, leafMesh, leafMaterial);
+            }
         }
 
         void Update()
@@ -125,6 +139,7 @@ namespace GameTwo
             if (hud.Pause || (paused && hud.Action))
             {
                 paused = !paused;
+                rabbitLesson?.SetPaused(paused);
                 hud.Clear();
                 return;
             }
@@ -149,6 +164,45 @@ namespace GameTwo
             reloading = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single) != null;
         }
 
+        static float EaseAlong(float start, float end, float x) =>
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, x));
+
+        static float ClearingRoom(float x)
+        {
+            float lowForest = EaseAlong(-35.30f, -32.20f, x) * (1f - EaseAlong(2.95f, 6.72f, x));
+            float highForest = EaseAlong(53.6f, 57.85f, x) * (1f - EaseAlong(62.7f, 67.25f, x));
+            return Mathf.Max(lowForest, highForest);
+        }
+
+        static Vector2 DepthAt(float x)
+        {
+            Vector2 path = LaundryDoll.PathDepth;
+            // The back edge tapers toward the entrances to the narrow passages.
+            path.y = Mathf.Lerp(path.y, ClearingDepth, ClearingRoom(x));
+            return path;
+        }
+
+        static void FrameExploration(Vector3 player, ref Vector3 position, ref Quaternion rotation)
+        {
+            float x = player.x;
+            float opening = 1f - EaseAlong(2.05f, 7.95f, x);
+            if (opening > 0f)
+            {
+                // Shift the viewpoint around the large foreground trunk where the two forest stretches meet.
+                float approachingTrunk = EaseAlong(-11.8f, -4.50f, x);
+                float pastTrunk = EaseAlong(-4.50f, 2.35f, x);
+                float lateralOffset = Mathf.Lerp(3.56f, Mathf.Lerp(8.88f, 3.54f, pastTrunk), approachingTrunk);
+                Vector3 widePosition = position + new Vector3(lateralOffset, .51f, -2.89f);
+                Vector3 wideFocus = new Vector3(x + 1.72f, widePosition.y - .42f, player.z);
+                rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(wideFocus - widePosition), opening);
+                position = Vector3.Lerp(position, widePosition, opening);
+            }
+
+            float upperClearing = EaseAlong(51.6f, 56.1f, x) * (1f - EaseAlong(63.5f, 67.4f, x));
+            position += new Vector3(.65f, .25f, -2.45f) * upperClearing;
+            rotation = Quaternion.Slerp(rotation, Quaternion.Euler(5f, 14f, 0f), upperClearing);
+        }
+
         void Advance(Vector2 input, bool jump, bool quiet, bool run, bool use, float delta)
         {
             bool wasGrounded = doll.Grounded;
@@ -163,7 +217,7 @@ namespace GameTwo
                 : doll.Position.y < -4f;
             if (recovering)
             {
-                if (rootTrap) rootTrap.CancelPush();
+                if (rootTrap) rootTrap.CancelPush(doll);
                 doll.Teleport(safePosition);
             }
             if (lumberjack)
@@ -179,9 +233,17 @@ namespace GameTwo
             if (serviceChapter != null)
                 serviceChapter.Advance(doll, use && !climbing && !recovering && !lumberjack.BlocksMovement, delta);
             if (rootTrap)
-                rootTrap.Advance(doll, use && !climbing && !recovering && !chapterControlsMovement &&
+            {
+                rootTrap.Advance(doll, input, use && !climbing && !recovering && !chapterControlsMovement &&
                     !(lumberjack && lumberjack.BlocksMovement), delta);
+                if (rootTrap.Restarted)
+                {
+                    recovering = true;
+                    hud.Clear();
+                }
+            }
             Vector3 position = doll.Position;
+            rabbitLesson?.Advance(position, delta);
             if (doll.Grounded || climbing || recovering) groundHeight = position.y;
             bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;
             UpdateGrassFoot(leftBoot, LeftBootContact, ref leftPressure, canPressGrass, delta);
@@ -229,8 +291,9 @@ namespace GameTwo
                 }
             }
             leaves.Advance(position, groundHeight, delta);
-            Vector3 travel = position - Start;
-            Vector2 target = new Vector2(Mathf.Max(0f, travel.x - .40f), travel.z * .38f);
+            float depthFollow = Mathf.Lerp(.38f, .60f, ClearingRoom(position.x));
+            Vector2 target = new Vector2(Mathf.Max(Start.x, position.x - .40f) - CameraAnchorX,
+                (position.z - Start.z) * depthFollow);
             float targetLift = Mathf.Max(0f, groundHeight - .23f) * .87f;
             float targetLookout = riverCrossing ? riverCrossing.ViewWeight(position.x) : 0f;
             if (recovering)
@@ -259,18 +322,18 @@ namespace GameTwo
             float bridge = riverCrossing ? riverCrossing.BridgeWeight(position.x) : 0f;
             Vector3 cameraPosition = sidePosition + new Vector3(cameraOffset.x + 1.9f * climb + 1.35f * reveal,
                 cameraLift + .64f * reveal, cameraOffset.y + 4.6f * climb - .65f * lookout);
-            Vector3 bridgePosition = new Vector3(Start.x + cameraOffset.x + .96f,
+            Vector3 bridgePosition = new Vector3(CameraAnchorX + cameraOffset.x + .96f,
                 sidePosition.y + cameraLift + 2.55f, sidePosition.z - 4.4f + cameraOffset.y);
             Quaternion approachRotation = sideRotation * Quaternion.Euler(16f * lookout + 2f * reveal, 0f, 0f);
             Vector3 pathView = Vector3.Lerp(cameraPosition, bridgePosition, bridge);
             Quaternion pathRotation = Quaternion.Slerp(approachRotation, Quaternion.Euler(32f, 0f, 0f), bridge);
-            Vector3 wallPosition = new Vector3(Start.x + cameraOffset.x - 3.28f, sidePosition.y + cameraLift * 1.14f - .22f,
+            Vector3 wallPosition = new Vector3(CameraAnchorX + cameraOffset.x - 3.28f, sidePosition.y + cameraLift * 1.14f - .22f,
                 sidePosition.z + cameraOffset.y + 1.12f);
             Quaternion wallRotation = Quaternion.LookRotation(new Vector3(4.15f, .37f, 6.74f));
             float upperView = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(48.8f, 54f, position.x));
             float encounterView = lumberjack ? Mathf.SmoothStep(0f, 1f,
                 Mathf.InverseLerp(lumberjack.Lookout - 7f, lumberjack.Lookout + .15f, position.x)) : 0f;
-            Vector3 upperPosition = new Vector3(Start.x + cameraOffset.x - 2.05f,
+            Vector3 upperPosition = new Vector3(CameraAnchorX + cameraOffset.x - 2.05f,
                 sidePosition.y + cameraLift + 1.40f, sidePosition.z + cameraOffset.y - .90f);
             upperPosition.x += encounterView * 1.5f;
             upperPosition.z -= encounterView * .45f;
@@ -282,7 +345,9 @@ namespace GameTwo
             upperRotation = Quaternion.Slerp(upperRotation, Quaternion.Euler(-2.6f, 26f, 0f), chapterReveal);
             Vector3 stagedPosition = Vector3.Lerp(Vector3.Lerp(pathView, wallPosition, wallView), upperPosition, upperView);
             Quaternion stagedRotation = Quaternion.Slerp(Quaternion.Slerp(pathRotation, wallRotation, wallView), upperRotation, upperView);
+            FrameExploration(position, ref stagedPosition, ref stagedRotation);
             if (rootTrap) rootTrap.FrameCrossing(position, ref stagedPosition, ref stagedRotation);
+            rabbitLesson?.Frame(position, ref stagedPosition, ref stagedRotation);
             view.transform.SetPositionAndRotation(stagedPosition, stagedRotation);
             float pathField = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(sideField, 57f, climb), 48f, lookout), 62f, bridge);
             view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f + 5f * refugeView + 3f * pursuitView, upperView);
@@ -317,8 +382,9 @@ namespace GameTwo
                     rockClimb && rockClimb.Attached, lumberjack && lumberjack.CanTake(doll),
                     lumberjack && lumberjack.CanHide(doll), lumberjack && lumberjack.CanExit,
                     ExplorationAction(),
-                    prologue == null ? serviceChapter?.Caption(doll.Position) : null);
+                    prologue == null ? rootTrap?.Hint ?? serviceChapter?.Caption(doll.Position) : null);
             float blackout = Mathf.Max(lumberjack ? lumberjack.HitFade : 0f, serviceChapter?.HitFade ?? 0f);
+            if (rootTrap) blackout = Mathf.Max(blackout, rootTrap.HitFade);
             if (blackout > 0f && Event.current.type == EventType.Repaint)
             {
                 Color previous = GUI.color;
@@ -334,6 +400,7 @@ namespace GameTwo
         {
             prologue?.Dispose();
             serviceChapter?.Dispose();
+            rabbitLesson?.Dispose();
             Shader.SetGlobalVector(LeftBootContact, Vector4.zero);
             Shader.SetGlobalVector(RightBootContact, Vector4.zero);
             if (Application.isMobilePlatform)

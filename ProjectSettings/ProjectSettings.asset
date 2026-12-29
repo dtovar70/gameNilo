@@ -6,7 +6,7 @@ PlayerSettings:
   serializedVersion: 28
   productGUID: c6b31a67a1bb48179c45836de010d114
   companyName: Game 2
-  productName: La lavandería sumergida
+  productName: Nilo
   applicationIdentifier:
     Standalone: com.gametwo.lavanderia
     Android: com.gametwo.lavanderia
