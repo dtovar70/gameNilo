@@ -9,7 +9,7 @@ namespace GameTwo
             const string folder = "Assets/Resources/Claro/";
             bool nets = assetPath == folder + "RedesDelSendero.fbx";
             if (!nets && assetPath != folder + "PiedraRedSendero.fbx" &&
-                assetPath != folder + "PaloRedSendero.fbx") return;
+                assetPath != folder + "BotellaRedSendero.fbx") return;
 
             var model = (ModelImporter)assetImporter;
             model.importAnimation = false;

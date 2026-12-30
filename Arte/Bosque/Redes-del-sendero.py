@@ -1,6 +1,6 @@
 """Dos redes camufladas entre el claro del conejo y la subida al río."""
 
-from math import cos, pi, sin, sqrt, tau
+from math import cos, pi, radians, sin, sqrt, tau
 from pathlib import Path
 from random import Random
 from runpy import run_path
@@ -19,8 +19,10 @@ Mesh, game, coord, tube, strand, material, surface, rubble, blades, smooth = (
     BASE.get(k, TRAIL.get(k)) for k in
     ('Mesh', 'game', 'coord', 'tube', 'strand', 'material', 'surface_mesh', 'rubble', 'blades', 'smooth')
 )
-ROCK_X, LIP, ROCK_Z = 8.95, 11.58, .38
-STICK_X, STICK_Z = 26.99, -.68
+ROCK_X, LIP, ROCK_Z = 5.10, 11.58, .38
+ROCK_SPAWN_Z = 1.28
+BOTTLE_X, BOTTLE_Z = 24.72, -.73
+BOTTLE_LIFT, BOTTLE_TURN = .063, radians(24.)
 SITES = ((13.48, .24), (28.48, .24))
 RNG = Random(41373)
 
@@ -196,7 +198,7 @@ def surroundings(group, palette, original, paths, heights):
     for side in (-1., 1.):
         rows = []
         for i in range(51):
-            x = ROCK_X - .26 + i * .088
+            x = 8.69 + i * .088
             center = ROCK_Z + side * .241 + .021 * sin(x * 2.3 + side)
             width = (.059 + .022 * sin(i * 1.4)) * smooth(8.66, 9.18, x)
             rows.append([tracks.vertex(game(x, paths[0](x, z) + .007, z),
@@ -235,10 +237,102 @@ def woodland(group, palette, ground):
     stones.finish('Paredes · Piedra baja del bosque intermedio', palette['rock'], group)
 
 
+def old_whisky_bottle(group, glass_material, paper_material):
+    glass, details = Mesh(), Mesh()
+    # Sample only these fixed counts so the woodland scatter keeps its seed.
+    stains = tuple(RNG.uniform(.72,1.16) for _ in range(11))
+    seams = tuple(NET['RNG'].uniform(-.03,.03) for _ in range(12))
+    sections = (
+        (-.185,.045,.040,.55),(-.175,.055,.048,.53),(-.154,.056,.050,.51),
+        (-.104,.056,.051,.51),(-.050,.057,.051,.51),(.015,.058,.051,.51),
+        (.056,.056,.050,.54),(.083,.047,.041,.62),(.111,.026,.024,.87),
+        (.128,.022,.020,1.),(.170,.022,.020,1.),(.178,.027,.025,1.),
+        (.188,.027,.025,1.),(.193,.023,.021,1.),
+    )
+    rings = []
+    for i,(x,ry,rz,shape) in enumerate(sections):
+        ring = []
+        for j in range(12):
+            a = tau*j/12
+            y,z = cos(a),sin(a)
+            grime = stains[(i+3*j)%len(stains)] + seams[j]
+            tone = (.397,.275,.163) if i>1 else (.294,.225,.153)
+            if (2*i+j)%9 in (0,1):
+                tone = (.355,.321,.267)
+            ring.append(glass.vertex(game(x,ry*abs(y)**shape*(1 if y>=0 else -1),
+                rz*abs(z)**shape*(1 if z>=0 else -1)),tuple(c*grime for c in tone),(j/12,x*4.2)))
+        if rings:
+            for j in range(12):
+                k=(j+1)%12
+                glass.face(rings[-1][j],rings[-1][k],ring[k],ring[j])
+        rings.append(ring)
+    glass.face(*rings[0][::-1])
+    glass.face(*rings[-1])
+    glass.finish('Botella · Vidrio sucio',glass_material,group)
+
+    rows=[]
+    for i,x in enumerate((-.146,-.116,-.078,-.031,.011,.049,.064)):
+        row=[]
+        for j,angle in enumerate((-1.62,-1.23,-.79,-.40,0.,.38,.58)):
+            y,z=cos(angle),sin(angle)
+            nick = .005*sin(i*1.8+j*2.2) if i in (0,6) or j in (0,6) else 0.
+            p=game(x+nick,.060*abs(y)**.51*(1 if y>=0 else -1),.054*abs(z)**.51*(1 if z>=0 else -1))
+            shade=stains[(i+2*j)%len(stains)]
+            tone=(.59,.49,.34) if 0<i<6 and 0<j<6 else (.40,.32,.24)
+            row.append(details.vertex(p,tuple(c*shade for c in tone),(i/6.,j/6.)))
+        if rows:
+            for j in range(6):
+                details.face(rows[-1][j],rows[-1][j+1],row[j+1],row[j])
+        rows.append(row)
+
+    letters=(
+        ((0,1),(.15,0),(.5,.54),(.85,0),(1,1)),
+        ((0,1),(0,0),None,(0,.51),(1,.51),None,(1,1),(1,0)),
+        ((.50,0),(.50,1)),
+        ((.98,.99),(0,.99),(0,.52),(1,.52),(1,.01),(0,.01)),
+        ((0,0),(0,1),None,(1,1),(0,.45),(1,0)),
+        ((0,1),(.5,.51),(1,1),None,(.5,.51),(.5,0)),
+    )
+    for i,strokes in enumerate(letters):
+        for a,b in zip(strokes,strokes[1:]):
+            if a is None or b is None:
+                continue
+            u=game(-.126+i*.027+a[0]*.016,.062,-.017+a[1]*.030)
+            v=game(-.126+i*.027+b[0]*.016,.062,-.017+b[1]*.030)
+            edge=game(v.z-u.z,0.,u.x-v.x).normalized()*.00115
+            details.face(*(details.vertex(p,(.215,.158,.103),(0.,0.)) for p in
+                (u-edge,u+edge,v+edge,v-edge)))
+
+    # Cork above the rolled rim.
+    cork=[]
+    for i,(x,radius) in enumerate(((.187,.019),(.202,.020),(.219,.018))):
+        row=[]
+        for j in range(12):
+            a=tau*j/12.
+            chip=.0025*seams[j]*18 if i==2 else 0.
+            point=game(x+chip,radius*cos(a),radius*sin(a))
+            color=tuple(c*stains[j%len(stains)] for c in (.431,.312,.181))
+            row.append(details.vertex(point,color,(j/12.,i*.25)))
+        if cork:
+            for j in range(12):
+                k=(j+1)%12
+                details.face(cork[-1][j],cork[-1][k],row[k],row[j])
+        cork.append(row)
+    details.face(*cork[-1])
+    details.finish('Botella · Etiqueta gastada y corcho',paper_material,group)
+
+
+def bottle_materials():
+    return (
+        material('Vidrio ámbar con tierra',(.071,.041,.021),(.33,.21,.104),.64,.21,19),
+        material('Papel húmedo y corcho',(.127,.093,.052),(.47,.36,.22),.92,.12,32),
+    )
+
+
 def props(scene, palette):
     stone = bpy.data.collections.new('Piedra empujable')
-    stick = bpy.data.collections.new('Palo lanzable')
-    for group in (stone,stick):
+    bottle = bpy.data.collections.new('Botella lanzable')
+    for group in (stone,bottle):
         scene.collection.children.link(group)
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.)
     mesh = bpy.context.object
@@ -263,22 +357,8 @@ def props(scene, palette):
     modifier.strength=.022
     modifier.texture=cloud
 
-    wood=Mesh()
-    path = [game(-.50,-.014,.014),game(-.335,.008,-.024),game(-.13,.022,-.036),
-            game(.092,.005,-.032),game(.265,-.007,.035),game(.44,-.035,.052)]
-    tube(wood,[path],[.039,.071,.069,.061,.043,.029],(.402,.313,.204),13,1.31)
-    for i in range(3):
-        p=path[i+1]
-        tip=p+game(.12,.092+RNG.random()*.10,(i%2-.5)*.16)
-        tube(wood,[[p,p.lerp(tip,.52),tip]],[.031,.020,.009],(.421,.333,.218),9,1.5)
-    for end,side in ((path[0],-1.),(path[-1],1.)):
-        for i in range(4):
-            a=i*tau/4
-            p=end+game(0.,cos(a)*.026,sin(a)*.026)
-            tube(wood,[[p,p+game(side*RNG.uniform(.025,.064),.008*sin(a),.006*cos(a))]],
-                 [.017,.004],(.573,.469,.305),7,2)
-    wood.finish('Palo · Corteza y madera partida',palette['bark'],stick)
-    return stone,stick
+    old_whisky_bottle(bottle,palette['glass'],palette['paper'])
+    return stone,bottle
 
 
 def export(group, target):
@@ -339,10 +419,11 @@ def main(target):
     surroundings(layout,palette,original,paths,heights)
     for i,(site,grade) in enumerate(zip(SITES,paths),1):
         leaf_cover(layout,palette,site,grade,i)
-    stone,stick=props(root,palette)
+    palette['glass'], palette['paper'] = bottle_materials()
+    stone,bottle=props(root,palette)
     woodland(layout,palette,original)
-    for label,x,z,grade in (('Piedra',ROCK_X,ROCK_Z,paths[0]),('Labio',LIP,ROCK_Z,paths[0]),
-                            ('Palo',STICK_X,STICK_Z,original)):
+    for label,x,z,grade in (('Piedra',ROCK_X,ROCK_SPAWN_Z,paths[0]),('Labio',LIP,ROCK_Z,paths[0]),
+                            ('Botella',BOTTLE_X,BOTTLE_Z,original)):
         print(label, x,z,grade(x,z),flush=True)
     print('Bolsas',heights,flush=True)
     bpy.data.objects.remove(terrain,do_unlink=True)
@@ -354,7 +435,7 @@ def main(target):
     root.frame_set(1)
     copies=bpy.data.collections.new('Redes del sendero_backup')
     root.collection.children.link(copies)
-    for group in (layout,stone,stick):
+    for group in (layout,stone,bottle):
         for obj in group.objects:
             copy=obj.copy()
             copy.data=obj.data.copy()
@@ -363,11 +444,13 @@ def main(target):
     copies.hide_render=copies.hide_viewport=True
     apply_path_soil(root)
     target.mkdir(parents=True,exist_ok=True)
-    for group, filename in ((layout,'RedesDelSendero'),(stone,'PiedraRedSendero'),(stick,'PaloRedSendero')):
+    for group, filename in ((layout,'RedesDelSendero'),(stone,'PiedraRedSendero'),(bottle,'BotellaRedSendero')):
         export(group,target/(filename+'.fbx'))
     # Prop origins stay centred for export. Offsets below are only for the editable composition.
-    next(iter(stone.objects)).location=coord(game(ROCK_X,paths[0](ROCK_X,ROCK_Z)+.366,ROCK_Z))
-    next(iter(stick.objects)).location=coord(game(STICK_X,original(STICK_X,STICK_Z)+.071,STICK_Z))
+    next(iter(stone.objects)).location=coord(game(ROCK_X,paths[0](ROCK_X,ROCK_SPAWN_Z)+.366,ROCK_SPAWN_Z))
+    for part in bottle.objects:
+        part.location=coord(game(BOTTLE_X,original(BOTTLE_X,BOTTLE_Z)+BOTTLE_LIFT,BOTTLE_Z))
+        part.rotation_euler.z=BOTTLE_TURN
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':
             view=area.spaces.active

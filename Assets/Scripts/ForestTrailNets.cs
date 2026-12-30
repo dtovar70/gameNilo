@@ -10,9 +10,12 @@ namespace GameTwo
         const string Folder = "Claro/";
         const float StoneRadius = .36f, DropEdge = 11.58f, GrabReach = .31f;
         const float GripTime = 18f / 24f, ReleaseTime = 17f / 24f;
+        const float BottleRestHeight = .063f;
         const float StoneLane = .38f;
-        static readonly Vector3 StoneSpawn = new(8.95f, 0f, StoneLane);
-        static readonly Vector3 BranchSpawn = new(26.99f, 0f, -.68f);
+        static readonly Vector3 StoneSpawn = new(5.10f, 0f, 1.28f);
+        static readonly Vector3 BottleSpawn = new(24.72f, 0f, -.73f);
+        static readonly int NetPlayerCover = Shader.PropertyToID("_NetPlayerCover");
+        static readonly int NetObjectiveCover = Shader.PropertyToID("_NetObjectiveCover");
 
         enum StoneMove { Ready, Braced, Rolling, Caught }
         enum BranchMove { Ready, Approaching, Picking, Carrying, Throwing, Loose, Caught }
@@ -21,19 +24,23 @@ namespace GameTwo
         RollingStoneNet rollingNet;
         ThrownBranchNet branchNet;
         Rigidbody stone, branch;
-        Collider branchShape;
+        Collider stoneShape, branchShape;
         MeshCollider stoneSurface;
         Vector3[] stoneVertices;
         PhysicsMaterial stoneContact;
-        Material ground, rock, bark, grass, fiber, detail, upperLine, dryLeaves;
+        Material ground, rock, bark, grass, fiber, detail, upperLine, dryLeaves, bottleGlass, bottleDetails;
         StoneMove stoneMove;
         BranchMove branchMove;
         Vector3 aim;
         Vector3 restBranch;
-        Quaternion branchRestRotation;
+        Quaternion pickupGrip, heldGrip;
+        Vector3 pickupPosition, heldPosition;
         float stoneAge, branchAge;
         bool movingBranch;
         (Rigidbody body, Vector3 velocity, Vector3 spin) pausedBody;
+        readonly RaycastHit[] sightHits = new RaycastHit[16];
+        int sceneryLayer;
+        Vector4 playerCover, objectiveCover;
 
         internal bool BlocksMovement => stoneMove == StoneMove.Braced || rollingNet.HoldingPlayer ||
             branchNet.HoldingPlayer || branchMove is BranchMove.Approaching or BranchMove.Picking or BranchMove.Throwing;
@@ -45,20 +52,21 @@ namespace GameTwo
         {
             var layout = Resources.Load<GameObject>(Folder + "RedesDelSendero");
             var boulder = Resources.Load<GameObject>(Folder + "PiedraRedSendero");
-            var branch = Resources.Load<GameObject>(Folder + "PaloRedSendero");
-            if (!layout || !boulder || !branch || !player.HasStickActions) return null;
+            var bottle = Resources.Load<GameObject>(Folder + "BotellaRedSendero");
+            if (!layout || !boulder || !bottle || !player.HasStickActions) return null;
 
             var section = new GameObject("Senda · Las dos redes");
             section.transform.SetParent(forest.transform, false);
             var puzzles = section.AddComponent<ForestTrailNets>();
-            puzzles.Configure(forest, player, layout, boulder, branch, leaf, leafMaterial);
+            puzzles.Configure(forest, player, layout, boulder, bottle, leaf, leafMaterial);
             return puzzles;
         }
 
-        void Configure(ForestOpening forest, LaundryDoll doll, GameObject layout, GameObject boulder, GameObject wood,
+        void Configure(ForestOpening forest, LaundryDoll doll, GameObject layout, GameObject boulder, GameObject bottle,
             Mesh leaf, Material leafMaterial)
         {
             player = doll;
+            sceneryLayer = LayerMask.GetMask("Entorno sólido");
             ground = ForestMaterial("FOREST_GROUND");
             ground.SetFloat("_Ground", 1f);
             rock = ForestMaterial("FOREST_ROCK");
@@ -77,6 +85,7 @@ namespace GameTwo
             detail.SetFloat("_BumpStrength", .27f);
             upperLine = new Material(fiber);
             upperLine.SetFloat("_Exposure", .23f);
+            upperLine.SetFloat("_Coverage", .21f);
             var scene = Instantiate(layout, transform);
             scene.name = "Después del conejo · Rodada y mallas bajo hojas";
             var covers = new Renderer[2];
@@ -138,6 +147,7 @@ namespace GameTwo
             var sphere = solid.AddComponent<SphereCollider>();
             sphere.radius = StoneRadius;
             sphere.sharedMaterial = stoneContact;
+            stoneShape = sphere;
             stone = solid.AddComponent<Rigidbody>();
             stone.isKinematic = true;
             stone.mass = 13.8f;
@@ -154,23 +164,30 @@ namespace GameTwo
             ResetStone();
             rollingNet.Stone = stone;
 
-            var prop = Instantiate(wood, transform);
-            prop.name = "Palo lanzable · Segunda red";
+            var prop = Instantiate(bottle, transform);
+            prop.name = "Botella de whisky · Segunda red";
             prop.layer = 2;
-            foreach (var part in prop.GetComponentsInChildren<MeshRenderer>()) part.sharedMaterial = bark;
-            var stickBox = prop.AddComponent<BoxCollider>();
-            stickBox.size = new Vector3(.98f, .126f, .127f);
-            branchShape = stickBox;
+            bottleGlass = ForestMaterial("FOREST_BOTTLE_GLASS");
+            bottleGlass.SetFloat("_LeafLight", .18f);
+            bottleDetails = ForestMaterial(null);
+            bottleDetails.SetFloat("_Cull", (float)CullMode.Off);
+            bottleDetails.SetFloat("_LeafLight", .18f);
+            foreach (var part in prop.GetComponentsInChildren<MeshRenderer>())
+                part.sharedMaterial = part.name.EndsWith("Vidrio sucio", StringComparison.Ordinal)
+                    ? bottleGlass : bottleDetails;
+            var bottleBox = prop.AddComponent<BoxCollider>();
+            bottleBox.center = Vector3.right * .017f;
+            bottleBox.size = new Vector3(.407f, .119f, .108f);
+            branchShape = bottleBox;
             branch = prop.AddComponent<Rigidbody>();
-            branch.mass = .6f;
+            branch.mass = .46f;
             branch.interpolation = RigidbodyInterpolation.Interpolate;
-            branchRestRotation = Quaternion.LookRotation(Vector3.right);
-            restBranch = RestAt(BranchSpawn.x, BranchSpawn.z, .065f);
+            restBranch = RestAt(BottleSpawn.x, BottleSpawn.z, BottleRestHeight);
             ResetBranch(restBranch);
             branchNet.Branch = branch;
             AddLocalLight("Luz filtrada · Red de la piedra", first + new Vector3(-.77f, 2.09f, -1.65f), .30f);
             AddLocalLight("Luz filtrada · Red de pisada", second + new Vector3(-1.28f, 1.45f, -1.19f), .26f);
-            AddLocalLight("Luz filtrada · Palo en la hojarasca", restBranch + new Vector3(.09f, .61f, -.53f), .38f);
+            AddLocalLight("Luz filtrada · Botella en la hojarasca", restBranch + new Vector3(.09f, .61f, -.53f), .29f);
             ForestRootTrap.PlaceExitMarker(transform, new Vector3(second.x + .92f, 0f, 1.85f), bark);
         }
 
@@ -203,23 +220,59 @@ namespace GameTwo
 
         internal void Frame(Vector3 player, float floor, float trackedX, ref Vector3 position, ref Quaternion rotation)
         {
-            float first = Ease(7.08f, 8.32f, player.x) * (1f - Ease(14.20f, 16.15f, player.x));
             float beforeSecond = player.x - branchNet.Origin.x;
-            float second = Ease(-3.15f, -1.75f, beforeSecond) * (1f - Ease(.85f, 2.10f, beforeSecond));
-            float weight = Mathf.Max(first, second);
+            float weight = Ease(-3.15f, -1.75f, beforeSecond) * (1f - Ease(.85f, 2.10f, beforeSecond));
             if (weight <= 0f) return;
             float targetX = Mathf.Lerp(trackedX + 1.43f, player.x + .45f, .36f);
-            float close = 1f - Ease(11.15f, 12.95f, player.x);
-            // Pass in front of the foreground trunk so the push is visible.
-            var at = new Vector3(targetX - .14f, floor + Mathf.Lerp(2.96f, 2.12f, close),
-                Mathf.Lerp(-7.12f, -4.14f, close));
-            var look = new Vector3(targetX + Mathf.Lerp(.91f, .24f, close),
-                floor + Mathf.Lerp(1.17f, .76f, close), .21f);
+            var at = new Vector3(targetX - .14f, floor + 2.96f, -7.12f);
+            var look = new Vector3(targetX + .91f, floor + 1.17f, .21f);
             position = Vector3.Lerp(position, at, weight);
             rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(look - at), weight);
         }
 
         static float Ease(float a, float b, float x) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, x));
+
+        internal void ClearFirstNetSightline(Vector3 camera, Vector3 position, float delta)
+        {
+            bool withinPuzzle = position.x >= StoneSpawn.x - 1.35f &&
+                position.x <= rollingNet.Origin.x + 1.65f;
+            Vector3 target = position.x >= rollingNet.Origin.x - 4.10f
+                ? rollingNet.Origin + Vector3.up * .76f
+                : stone.position + Vector3.up * .12f;
+            FadeObstruction(ref playerCover, position + Vector3.up * .68f);
+            FadeObstruction(ref objectiveCover, target);
+            Shader.SetGlobalVector(NetPlayerCover, playerCover);
+            Shader.SetGlobalVector(NetObjectiveCover, objectiveCover);
+
+            void FadeObstruction(ref Vector4 cover, Vector3 focus)
+            {
+                bool found = false;
+                if (withinPuzzle && Mathf.Abs(position.x - focus.x) < 4.7f)
+                {
+                    Vector3 sight = focus - camera;
+                    float nearest = sight.magnitude;
+                    int count = Physics.RaycastNonAlloc(camera, sight.normalized, sightHits, nearest,
+                        sceneryLayer, QueryTriggerInteraction.Ignore);
+                    for (int i = 0; i < count; i++)
+                    {
+                        var hit = sightHits[i];
+                        if (hit.distance >= nearest || hit.point.z > Mathf.Min(position.z, focus.z) - .6f)
+                            continue;
+                        var renderer = hit.collider.GetComponentInParent<MeshRenderer>();
+                        if (!renderer || !renderer.sharedMaterial ||
+                            !renderer.sharedMaterial.IsKeywordEnabled("FOREST_BARK"))
+                            continue;
+
+                        nearest = hit.distance;
+                        found = true;
+                        Vector3 center = hit.point + sight.normalized * .32f;
+                        cover.x = center.x;
+                        cover.y = center.z;
+                    }
+                }
+                cover.w = Mathf.MoveTowards(cover.w, found ? 1f : 0f, 6f * delta);
+            }
+        }
 
         void AddLocalLight(string name, Vector3 at, float intensity)
         {
@@ -239,11 +292,11 @@ namespace GameTwo
                 ? ground.point + Vector3.up * lift : new Vector3(x, lift, z);
         }
 
-        bool CanPush()
+        bool CanPush(Vector2 input)
         {
             Vector3 diff = player.Position - stone.position;
-            return stoneMove == StoneMove.Ready && player.Grounded && diff.x is > -1.09f and < -.24f &&
-                Mathf.Abs(diff.z) < .59f && Mathf.Abs(diff.y) < .73f;
+            return rollingNet.Discovered && diff.x is > -.76f and < -.24f && Mathf.Abs(diff.y) < .73f &&
+                player.Presses(stoneShape, input, Vector3.right);
         }
 
         bool CanTake()
@@ -255,15 +308,15 @@ namespace GameTwo
 
         internal string ActionLabel()
         {
-            if (stoneMove == StoneMove.Braced) return Localize("Soltar piedra", "Let go of the stone");
-            if (CanPush()) return Localize("Empujar piedra", "Push stone");
-            if (CanTake()) return Localize("Recoger palo", "Pick up the branch");
-            if (branchMove == BranchMove.Carrying) return Localize("Lanzar palo", "Throw branch");
+            if (stoneMove == StoneMove.Braced) return null;
+            if (CanTake()) return Localize("Recoger botella", "Pick up the bottle");
+            if (branchMove == BranchMove.Carrying) return Localize("Lanzar botella", "Throw bottle");
             return null;
         }
 
         internal bool Advance(Vector2 input, bool jump, bool use, float delta)
         {
+            rollingNet.Discover(player.Position);
             if (rollingNet.Advance(delta) || branchNet.Advance(delta))
             {
                 if (!rollingNet.Cleared) ResetStone();
@@ -275,15 +328,14 @@ namespace GameTwo
             switch (stoneMove)
             {
                 case StoneMove.Ready:
-                    if (use && CanPush())
+                    if (!jump && !BlocksMovement && CanPush(input))
                     {
                         stoneMove = StoneMove.Braced;
-                        input = Vector2.zero;
                         PushStone(input, delta);
                     }
                     break;
                 case StoneMove.Braced:
-                    if (jump || use || input.x < -.26f) StopPush();
+                    if (jump || input.x <= .12f) StopPush();
                     else PushStone(input, delta);
                     break;
                 case StoneMove.Rolling:
@@ -310,6 +362,12 @@ namespace GameTwo
                     branchAge += delta;
                     player.SampleStickAction(false, branchAge, delta);
                     if (!movingBranch && branchAge >= GripTime) AttachBranch();
+                    if (movingBranch)
+                    {
+                        float grip = Ease(GripTime, GripTime + .19f, branchAge);
+                        branch.transform.localRotation = Quaternion.Slerp(pickupGrip, heldGrip, grip);
+                        branch.transform.localPosition = Vector3.Lerp(pickupPosition, heldPosition, grip);
+                    }
                     if (branchAge >= player.StickPickupDuration)
                     {
                         player.HoldStick();
@@ -357,12 +415,13 @@ namespace GameTwo
                 ? Mathf.Min(DropEdge - contact.x, Mathf.Clamp01(input.x) * .98f * delta) : 0f;
             shift = Mathf.Max(0f, shift);
             float x = contact.x + shift;
+            Vector3 travel = new Vector3(shift, 0f, StoneDepth(x) - contact.z);
             if (shift > 0f)
             {
                 Quaternion spin = Quaternion.AngleAxis(-shift / StoneRadius * Mathf.Rad2Deg, Vector3.forward) * stone.rotation;
                 PlaceStone(x, spin);
             }
-            player.PushRoundedStone(stance + Vector3.right * shift, stone.position, stoneSurface, 1.56f, delta);
+            player.PushRoundedStone(stance + travel, stone.position, stoneSurface, 1.56f, delta);
             if (x < DropEdge - .008f) return;
 
             player.EndBracedPush();
@@ -396,12 +455,14 @@ namespace GameTwo
             stoneMove = StoneMove.Ready;
         }
 
+        static float StoneDepth(float x) => Mathf.Lerp(StoneSpawn.z, StoneLane, Ease(5.60f, 8.55f, x));
+
         void PlaceStone(float x, Quaternion rotation)
         {
             Vector3 up = Quaternion.Inverse(rotation) * Vector3.up;
             float baseY = 0f;
             foreach (Vector3 vertex in stoneVertices) baseY = Mathf.Min(baseY, Vector3.Dot(up, vertex));
-            stone.transform.SetPositionAndRotation(RestAt(x, StoneLane, .006f - baseY), rotation);
+            stone.transform.SetPositionAndRotation(RestAt(x, StoneDepth(x), .006f - baseY), rotation);
             Physics.SyncTransforms();
         }
 
@@ -413,7 +474,7 @@ namespace GameTwo
 
         void StartPickup()
         {
-            Vector3 center = RestAt(branch.position.x, branch.position.z);
+            Vector3 center = RestAt(branch.position.x, branch.position.z, BottleRestHeight);
             ResetBranch(center);
             EnterBranch(BranchMove.Approaching);
         }
@@ -425,6 +486,10 @@ namespace GameTwo
             branch.interpolation = RigidbodyInterpolation.None;
             branch.transform.SetParent(player.StickHand, true);
             branch.transform.position = center;
+            pickupGrip = branch.transform.localRotation;
+            pickupPosition = branch.transform.localPosition;
+            heldGrip = Quaternion.Inverse(player.StickHand.rotation) * Quaternion.LookRotation(Vector3.right);
+            heldPosition = pickupPosition - heldGrip * (Vector3.right * (.12f * branch.transform.localScale.x));
             movingBranch = true;
         }
 
@@ -463,7 +528,7 @@ namespace GameTwo
             branch.isKinematic = true;
             branchShape.enabled = true;
             branch.position = at;
-            branch.rotation = branchRestRotation;
+            branch.rotation = Quaternion.Euler(0f, -24f, 0f);
             player.ReleaseStickPose();
             EnterBranch(BranchMove.Ready);
         }
@@ -501,6 +566,8 @@ namespace GameTwo
 
         void OnDestroy()
         {
+            Shader.SetGlobalVector(NetPlayerCover, Vector4.zero);
+            Shader.SetGlobalVector(NetObjectiveCover, Vector4.zero);
             Destroy(ground);
             Destroy(rock);
             Destroy(bark);
@@ -509,6 +576,8 @@ namespace GameTwo
             Destroy(detail);
             Destroy(upperLine);
             Destroy(dryLeaves);
+            Destroy(bottleGlass);
+            Destroy(bottleDetails);
             Destroy(stoneContact);
         }
     }

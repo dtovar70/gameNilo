@@ -172,12 +172,12 @@ def main(target):
             old.hide_render=True
     source=target/'Redes-del-sendero.blend'
     with bpy.data.libraries.load(str(source),link=False) as (available,loaded):
-        loaded.objects=[name for name in available.objects if name.startswith('Palo · Corteza') and not name.endswith('_backup')]
+        loaded.objects=[name for name in available.objects if name == 'Botella · Vidrio sucio']
     preview,=loaded.objects
-    preview.name='Palo · Referencia de agarre'
+    preview.name='Botella · Referencia de agarre'
     scene.collection.objects.link(preview)
     preview.rotation_mode='QUATERNION'
-    preview.data.transform(Matrix.Scale(1./SCALE,4))
+    preview.data.transform(Matrix.Scale(1./SCALE,4) @ Matrix.Translation(Vector((.12,0.,0.))))
     track=rig.animation_data
     idle=PUSH['relaxed_arms'](rig,scene)
     assets=[make_action(scene,rig,body,idle,preview,name,throwing) for name,throwing in
@@ -198,7 +198,7 @@ def main(target):
     track.action=assets[0][0]
     scene.frame_start,scene.frame_end=1,assets[0][1]
     scene.timeline_markers.clear()
-    scene.timeline_markers.new('Contacto con el palo',frame=GRAB)
+    scene.timeline_markers.new('Contacto con la botella',frame=GRAB)
     scene.frame_set(GRAB)
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':

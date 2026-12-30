@@ -20,7 +20,7 @@ Shader "Game 2/Bosque"
         Cull [_Cull]
         CGPROGRAM
         #pragma target 3.0
-        #pragma shader_feature_local _ FOREST_BARK FOREST_GROUND FOREST_ROCK FOREST_WET_STONE FOREST_BRIDGE_BARK FOREST_TREAD_GRASS
+        #pragma shader_feature_local _ FOREST_BARK FOREST_GROUND FOREST_ROCK FOREST_WET_STONE FOREST_BRIDGE_BARK FOREST_TREAD_GRASS FOREST_BOTTLE_GLASS
         #pragma surface surf Lambert vertex:sway addshadow
 
         fixed4 _Tint;
@@ -29,6 +29,7 @@ Shader "Game 2/Bosque"
         float _Waterline, _BarkAlongDepth;
         float4 _ForestLeftBoot, _ForestRightBoot, _ForestLanternRest;
         float4 _ForestLumberjackLeftBoot, _ForestLumberjackRightBoot, _ForestLumberjackGround;
+        float4 _NetPlayerCover, _NetObjectiveCover;
         float4 _ForestLumberjackFacing;
 
         struct Input
@@ -37,6 +38,7 @@ Shader "Game 2/Bosque"
             float3 worldPos;
             float3 worldNormal;
             float3 viewDir;
+            float4 screenPos;
             fixed4 painted : COLOR;
         };
 
@@ -103,6 +105,16 @@ Shader "Game 2/Bosque"
             half wetShine = 0;
             half diffuseFill = _LeafLight;
             #if defined(FOREST_BARK)
+            #if !defined(UNITY_PASS_SHADOWCASTER)
+            float playerCover = (1 - smoothstep(1.75, 2.45, distance(IN.worldPos.xz, _NetPlayerCover.xy))) *
+                _NetPlayerCover.w;
+            float objectiveCover = (1 - smoothstep(1.75, 2.45, distance(IN.worldPos.xz, _NetObjectiveCover.xy))) *
+                _NetObjectiveCover.w;
+            float fade = max(playerCover, objectiveCover) * (1 - smoothstep(-1.55, -.82, IN.worldPos.z));
+            float2 pixel = IN.screenPos.xy * _ScreenParams.xy / IN.screenPos.w;
+            float stipple = frac(52.9829189 * frac(dot(pixel, float2(.06711056, .00583715))));
+            clip(stipple + .0001 - fade * 1.001);
+            #endif
             float2 uv = IN.uv_MainTex;
             half drift = noise(float2(uv.x * 24, uv.y * 1.25));
             half splits = noise(float2(uv.x * 103 + drift * 3, uv.y * 1.8));
@@ -147,6 +159,13 @@ Shader "Game 2/Bosque"
             half polish = 1 - smoothstep(.13, 1.08, stone.y - _Waterline + (grains - .5) * .28);
             paint *= (.70 + .29 * grains + .23 * mineral) * lerp(1, .74, polish);
             wetShine = pow(1 - saturate(normalize(IN.viewDir).z), 3) * polish * (.45 + .55 * grains);
+            #elif defined(FOREST_BOTTLE_GLASS)
+            half dirt = smoothstep(.23, .76, noise(IN.worldPos.xy * 33 + IN.worldPos.z * 41));
+            half specks = noise(IN.worldPos.yz * 108 + IN.worldPos.x * 35);
+            paint *= lerp(1.28, .66, dirt) * (.83 + .24 * specks);
+            float3 eye = normalize(_WorldSpaceCameraPos - IN.worldPos);
+            half glassEdge = pow(1 - saturate(dot(eye, normalize(IN.worldNormal))), 3);
+            wetShine = glassEdge * lerp(.40, .095, dirt);
             #elif defined(FOREST_TREAD_GRASS)
             float2 blade = IN.uv_MainTex;
             half vein = 1 - smoothstep(.015, .102, abs(blade.x - .5));

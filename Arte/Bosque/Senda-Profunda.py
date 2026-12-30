@@ -23,8 +23,11 @@ RIVER_SHIFT = 31.
 APPROACH_START, APPROACH_END = 10.2, 11.7
 GAPS = tuple((a + SHIFT, b + SHIFT) for a, b in PREVIOUS['GAPS'])
 LEDGE, HEIGHT = -23.0, 1.79
+TERRACE_DIVISIONS = (71, 46)
 YARD = .13
 RNG = Random(813920)
+FOREGROUND_GRASS = ('Briznas · Hierba del sendero original', 'Briznas · Bordes de las repisas')
+FOREGROUND_LEAVES = 'Follaje · Hojarasca del sendero original'
 
 
 def grade(x, z, original):
@@ -126,7 +129,7 @@ def arrival(group, palette, original, walk):
         ('Follaje y ramas', 'Follaje · Dosel del sendero original', 'grass'),
         ('Helechos', 'Briznas · Helechos del sendero original', 'grass'),
         ('Hierba del sendero', 'Briznas · Hierba del sendero original', 'grass'),
-        ('Hojas en el suelo', 'Follaje · Hojarasca del sendero original', 'grass'),
+        ('Hojas en el suelo', FOREGROUND_LEAVES, 'grass'),
         ('Piedras bajas', 'Piedras · Piedra baja del sendero original', 'rock'),
     ):
         obj = PREVIOUS['linked']('Senda-del-despertar.blend', source, group)
@@ -268,7 +271,7 @@ def upper_path(ground,group,palette):
         height=HEIGHT*(1.-drop)+(ground(x,z)+.015)*drop
         return game(x,height+fringe*(.083*sin(x*1.16+z*.47)+.071*sin(z*2.2)),z)
     surface_mesh('Musgo · Rellano del bosque',terrace,
-        lambda p: color((.386,.431,.263), .84+.23*RNG.random()),group,palette['soil'],(71,46))
+        lambda p: color((.386,.431,.263), .84+.23*RNG.random()),group,palette['soil'],TERRACE_DIVISIONS)
 
     def downhill_edge(t, u):
         start = flat_end - 2.10
@@ -312,6 +315,162 @@ def upper_path(ground,group,palette):
     stones.finish('Piedras · Estratos del rellano',palette['rock'],group)
 
 
+def shape_rim(rim, group):
+    """Sculpt the guide with Blender's smooth proportional falloff."""
+    mesh = bpy.data.meshes.new('Guía del canto')
+    mesh.from_pydata([coord(point) for point in rim], [(i, i+1) for i in range(len(rim)-1)], [])
+    guide = bpy.data.objects.new(mesh.name, mesh)
+    group.objects.link(guide)
+    active = bpy.context.view_layer.objects.active
+    selected = list(bpy.context.selected_objects)
+    settings = bpy.context.scene.tool_settings
+    select_mode = tuple(settings.mesh_select_mode)
+    settings.mesh_select_mode = (True, False, False)
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = guide
+    guide.select_set(True)
+    for x, radius, outward, lift in (
+        (-22.42, .79, .34, .13), (-21.55, .50, -.24, -.09), (-20.78, .83, .40, .15),
+        (-19.78, .62, -.29, -.10), (-18.91, .93, .37, .11), (-18.06, .52, -.21, -.11),
+        (-17.28, .78, .35, .16), (-16.42, .57, -.25, -.09), (-15.60, .74, .32, .11),
+        (-14.81, .56, -.18, -.07), (-14.22, .60, .22, .08),
+    ):
+        index = min(range(len(rim)), key=lambda i: abs(rim[i].x - x))
+        for vertex in mesh.vertices:
+            vertex.select = vertex.index == index
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.transform.translate(value=coord(game(0., lift, -outward)), orient_type='GLOBAL',
+            use_proportional_edit=True, proportional_edit_falloff='SMOOTH', proportional_size=radius,
+            use_proportional_connected=True)
+        bpy.ops.object.mode_set(mode='OBJECT')
+    guides = [game(-v.co.x, v.co.z, -v.co.y) for v in mesh.vertices]
+    bpy.data.objects.remove(guide, do_unlink=True)
+    bpy.data.meshes.remove(mesh)
+    settings.mesh_select_mode = select_mode
+    bpy.context.view_layer.objects.active = active
+    for obj in selected:
+        obj.select_set(True)
+    return guides
+
+
+def rocky_camera_rim(route, details):
+    """Visual overhang on the camera side of the box ledge."""
+    top = route.objects['Musgo · Rellano del bosque']
+    wall = route.objects['Pared · Lateral del rellano -1']
+    grass = route.objects['Briznas · Bosque sobre el desnivel']
+    # The first vertex of each terrace row is the original edge facing the camera.
+    row_size = TERRACE_DIVISIONS[1] + 1
+    rim = [game(-v.co.x, v.co.z, -v.co.y) for v in list(top.data.vertices)[::row_size]
+           if -v.co.x <= -13.06]
+    sculpted = shape_rim(rim, details)
+    cap, cliff, loose, tufts = Mesh(), Mesh(), Mesh(), Mesh()
+    relief = Random(51943)
+    weights = []
+    edge_vertices = set()
+    for i, (base, guide) in enumerate(zip(rim, sculpted)):
+        x = base.x
+        fade = smooth(LEDGE, LEDGE+.57, x) * (1.-smooth(-14.67, -13.20, x))
+        lip = base + game(0., fade*(guide.y-base.y+.024), -.008 + fade*(guide.z-base.z-.265))
+        cap_row = []
+        for u in (0., .42, 1.):
+            p = base.lerp(lip,u)
+            cap_row.append(cap.vertex(p,(.386,.431,.263),(p.x*.42,p.z*.42)))
+
+        depths = (0., .025, .24, .45, .70, .96, 1.27, 1.61, 1.94, 2.29)
+        wall_row = []
+        for j, depth in enumerate(depths):
+            # Strata swell toward the camera and tuck in toward the roots.
+            ledges = (.12*sin(10.5*depth + .53*sin(x*2.1)) + .11*sin(x*2.8+depth*3.4))
+            ridges = (.15*sin(x*1.91+depth*.65) + .09*sin(x*4.8-depth*2.1))
+            shelf = 0. if j == 0 else .18 + .43*smooth(.02,.86,depth) + ledges + ridges*smooth(.03,.58,depth)
+            retreat = .53*smooth(1.05,2.29,depth) + .47*(1.-fade)*smooth(.02,.83,depth)
+            z = lip.z - shelf*fade + retreat
+            y = lip.y - depth + fade*.09*sin(depth*7.3+x*1.62)*smooth(.04,.42,depth)
+            p = game(x, y, z)
+            shade = .93 + .14*sin(x*2.1 + depth*3.8) + .09*sin(depth*16.1) + relief.uniform(-.06,.06)
+            shade *= .42 + .58*fade
+            stone = color((.390,.416,.378) if j<3 else (.334,.365,.354), shade)
+            wall_row.append(cliff.vertex(p,stone,(x*.73,depth*.79)))
+            weights.append(fade * (0. if j == 0 else .12 if j == 1 else 1.))
+            if j == 1 and fade > .10:
+                edge_vertices.add(wall_row[-1])
+        if i:
+            for j in range(len(cap_row)-1):
+                cap.face(cap_before[j+1],cap_before[j],cap_row[j],cap_row[j+1])
+            for j in range(len(wall_row)-1):
+                cliff.face(wall_before[j],wall_row[j],wall_row[j+1],wall_before[j+1])
+        cap_before, wall_before = cap_row, wall_row
+
+        if fade < .30:
+            continue
+        if i % 3 != 1:
+            for _ in range(relief.randint(2,5)):
+                p = lip+game(relief.uniform(-.075,.075),-.017,relief.uniform(-.14,.095))
+                blades(tufts,p.x,p.y,p.z,relief.uniform(.14,.30))
+        if i % 4 == 2:
+            p = base.lerp(lip,relief.uniform(.65,.92))
+            rubble(loose,p+game(0.,-.034,-.035),(relief.uniform(.14,.26),relief.uniform(.13,.28),relief.uniform(.10,.24)))
+        if i in (4, 8, 13, 19, 23, 29, 35):
+            p = lip+game(.018,-relief.uniform(.37,.84),-relief.uniform(.17,.30))
+            rubble(loose,p,(relief.uniform(.38,.62),relief.uniform(.43,.81),relief.uniform(.31,.52)))
+
+    cap.finish('Tierra · Canto del rellano',top.active_material,details)
+    face = cliff.finish('Roca · Pared del canto',wall.active_material,details)
+    loose.finish('Roca · Salientes y piedras sueltas',wall.active_material,details)
+    tufts.finish('Briznas · Matas al borde del rellano',grass.active_material,details)
+
+    edge_weight = face.data.attributes.new('bevel_weight_edge','FLOAT','EDGE')
+    for edge in face.data.edges:
+        if all(vertex in edge_vertices for vertex in edge.vertices):
+            edge_weight.data[edge.index].value = 1.
+    bevel = face.modifiers.new('Redondeo del canto','BEVEL')
+    bevel.limit_method = 'WEIGHT'
+    bevel.width = .075
+    bevel.segments = 3
+    mask = face.vertex_groups.new(name='Relieve de la pared y del canto')
+    for i, weight in enumerate(weights):
+        if weight > 0.:
+            mask.add([i],weight,'REPLACE')
+    clouds = bpy.data.textures.new('Nubes · Capas de la pared frontal',type='CLOUDS')
+    clouds.noise_scale = .49
+    clouds.noise_depth = 2
+    displace = face.modifiers.new('Nubes sobre roca y canto','DISPLACE')
+    displace.texture = clouds
+    displace.texture_coords = 'GLOBAL'
+    displace.vertex_group = mask.name
+    displace.strength = .28
+
+
+def thicken_terrace_grass(route, details):
+    floor = PREVIOUS['make_heights'](route.objects['Musgo · Rellano del bosque'])
+    grass = route.objects['Briznas · Bosque sobre el desnivel']
+    rng = Random(72604)
+    tufts = Mesh()
+    x_start, x_end = -22.64, -14.58
+
+    # Fill both sides of the footpath, with more cover on the side facing the camera.
+    for z_start, z_end, density in ((-3.29, -.90, .79), (.65, 3.17, .55)):
+        for column in range(23):
+            for row in range(8):
+                x = x_start + (x_end-x_start)*(column+rng.uniform(.18,.82))/23
+                z = z_start + (z_end-z_start)*(row+rng.uniform(.16,.84))/8
+                fade = smooth(x_start,x_start+.86,x) * (1.-smooth(x_end-1.12,x_end,x))
+                patch = .74 + .23*sin(x*1.68+z*1.31)**2
+                if rng.random() > density*fade*patch:
+                    continue
+
+                height = rng.uniform(.14,.27)
+                radius = rng.uniform(.105,.225)
+                for _ in range(rng.randint(4,7)):
+                    angle = rng.uniform(0.,tau)
+                    spacing = radius*rng.random()**.5
+                    px, pz = x+cos(angle)*spacing, z+sin(angle)*spacing
+                    if not (x_start <= px <= x_end and z_start <= pz <= z_end):
+                        continue
+                    blades(tufts,px,floor(px,pz),pz,height*rng.uniform(.72,1.18),rng)
+    return tufts.finish('Briznas · Matas del claro alto',grass.active_material,details)
+
+
 def woods_between(ground,group,palette):
     wood,leaves,floor,stone,paths=Mesh(),Mesh(),Mesh(),Mesh(),Mesh()
     for x,z,r,h,anchor in ((GAPS[0][0]-.72,5.07,.92,15.6,True),
@@ -352,7 +511,7 @@ def woods_between(ground,group,palette):
     paths.finish('Huellas · Surcos de la caja guardada',palette['soil'],group,False)
 
 
-def ground_foreground_grass(group):
+def ground_foreground_vegetation(group, names):
     terrain_vertices, terrain_faces = [], []
     for obj in group.objects:
         if not obj.name.startswith(('Suelo · ', 'Musgo · ')):
@@ -367,8 +526,9 @@ def ground_foreground_grass(group):
         hit, *_ = terrain.ray_cast(Vector((x, y, 3.)), downward, 6.)
         return hit
 
-    for name in ('Briznas · Hierba del sendero original', 'Briznas · Bordes de las repisas'):
+    for name in names:
         obj = group.objects[name]
+        is_leaf_litter = name == FOREGROUND_LEAVES
         mesh = obj.data
         world = obj.matrix_world.copy()
         to_local = world.to_3x3().inverted()
@@ -380,14 +540,31 @@ def ground_foreground_grass(group):
 
         unvisited = set(range(len(mesh.vertices)))
         while unvisited:
-            blade = [unvisited.pop()]
-            for vertex in blade:
+            plant = [unvisited.pop()]
+            for vertex in plant:
                 for next_vertex in neighbors[vertex]:
                     if next_vertex in unvisited:
                         unvisited.remove(next_vertex)
-                        blade.append(next_vertex)
+                        plant.append(next_vertex)
 
-            points = [world @ mesh.vertices[index].co for index in blade]
+            points = [world @ mesh.vertices[index].co for index in plant]
+            if is_leaf_litter:
+                center = sum(points, Vector((0., 0., 0.))) / len(points)
+                if not (39. <= center.x <= 54.7 and .75 <= center.y <= 8.4):
+                    continue
+                # Use the closest point on the whole leaf so it rests on uneven ground.
+                gaps = []
+                for point in points:
+                    hit = ground_at(point.x, point.y)
+                    if hit is not None:
+                        gaps.append(point.z - hit.z)
+                gap = min(gaps, default=0.)
+                if gap > .025:
+                    adjustment = to_local @ Vector((0., 0., .006 - gap))
+                    for index in plant:
+                        mesh.vertices[index].co += adjustment
+                continue
+
             bottom = min(point.z for point in points)
             stems = [point for point in points if point.z <= bottom + .006]
             base = sum(stems, Vector((0., 0., 0.))) / len(stems)
@@ -410,7 +587,7 @@ def ground_foreground_grass(group):
             if not horizontal and bottom <= hit.z + .005:
                 continue
             adjustment = to_local @ Vector((horizontal, 0., sink))
-            for index in blade:
+            for index in plant:
                 mesh.vertices[index].co += adjustment
         mesh.update()
 
@@ -438,7 +615,7 @@ def main(target):
     upper_path(ground,route,palette)
     arrival(route,palette,original,ground)
     bpy.context.view_layer.update()
-    ground_foreground_grass(route)
+    ground_foreground_vegetation(route, (*FOREGROUND_GRASS, FOREGROUND_LEAVES))
     for obj in route.objects:
         if obj.name!='Relieve readaptado' and hasattr(obj.data,'set_sharp_from_angle'):
             obj.data.set_sharp_from_angle(angle=radians(53))
@@ -450,6 +627,11 @@ def main(target):
     apply_path_soil(scene)
     target.mkdir(parents=True,exist_ok=True)
     PREVIOUS['export_group'](route,target/'RepisasDelBosque.fbx')
+    details = bpy.data.collections.new('Borde rocoso · Lado de la cámara')
+    scene.collection.children.link(details)
+    rocky_camera_rim(route, details)
+    thicken_terrace_grass(route, details)
+    PREVIOUS['export_group'](details,target/'BordeRocosoRellano.fbx')
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':
             view=area.spaces.active

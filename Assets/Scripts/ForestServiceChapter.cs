@@ -9,7 +9,7 @@ namespace GameTwo
     {
         enum Boss { Unseen, Watching, Lured, OnDeck, Returning, Striking, Defeat, Falling, Gone }
         enum Cart { Parked, Moving, DeadEnd, Returning, Docked }
-        enum Control { None, Bell, Bridge, Radio, Switch, Brake, Cart, Crank, Knock }
+        enum Control { None, Bell, Bridge, Radio, Switch, Brake, Crank, Knock }
 
         const float SpanStart = 7.81f;
         const float SpanEnd = 12.51f;
@@ -38,7 +38,7 @@ namespace GameTwo
         readonly Transform root, deck, bridgeLever, cart, gate, switchHandle;
         readonly Vector3 cartStart, gateStart, switchStart;
         readonly Quaternion deckRest, leverRest, switchRest;
-        readonly BoxCollider deckFloor, bossStop, lampStop, gateStop, opening;
+        readonly BoxCollider deckFloor, bossStop, lampStop, gateStop, opening, cartBody;
         readonly Light radioLamp, boothLamp, switchLamp;
         readonly AudioSource effects, radio;
         readonly AudioClip knock, bell, metal, collapse, radioNoise;
@@ -77,6 +77,9 @@ namespace GameTwo
             switchStart = switchHandle.position;
             cartStart = cart.position;
             gateStart = gate.position;
+            Bounds cartBounds = BoundsOf(cart.GetComponentsInChildren<Renderer>());
+            cartBody = Solid("Colisión · Vagoneta", cartBounds.center - Origin, cartBounds.size);
+            cartBody.transform.SetParent(cart, true);
 
             Solid("Acceso al patio", new Vector3((1.19f+SpanStart)/2f,-.19f,0f),
                 new Vector3(SpanStart-1.19f,.38f,4.85f));
@@ -187,8 +190,6 @@ namespace GameTwo
             Control.Radio => Localize("Escuchar radio", "Listen to radio"),
             Control.Switch => Localize("Mover aguja", "Switch track"),
             Control.Brake => Localize("Soltar freno", "Release brake"),
-            Control.Cart => wagon == Cart.DeadEnd ? Localize("Regresar vagoneta", "Roll cart back") :
-                Localize("Empujar vagoneta", "Push cart"),
             Control.Crank => Localize("Girar manivela", "Turn crank"),
             Control.Knock => Localize("Responder los golpes", "Knock back"),
             _ => null
@@ -210,7 +211,7 @@ namespace GameTwo
             return null;
         }
 
-        internal void Advance(LaundryDoll player, bool use, float dt)
+        internal void Advance(LaundryDoll player, Vector2 input, bool use, float dt)
         {
             if (dt <= 0f) return;
             Vector3 point = player.Position - Origin;
@@ -226,6 +227,7 @@ namespace GameTwo
 
             if (use && player.Grounded)
                 Operate(FindControl(point));
+            TryPushCart(player, input);
             TickBoss(player, point, dt);
             TickCart(player, dt);
             TickGate(dt);
@@ -243,8 +245,8 @@ namespace GameTwo
             if (boss != Boss.Gone) return Control.None;
             if (radioLine < 0 && Within(point,Radio,1.05f)) return Control.Radio;
             if (!gateRaised && wagon != Cart.Docked && Within(point, TrackSwitch, .91f)) return Control.Switch;
-            if (wagon is Cart.Parked or Cart.DeadEnd && Within(point, cart.position - Origin, 1.05f))
-                return brakeReleased ? Control.Cart : Control.Brake;
+            if (!brakeReleased && wagon == Cart.Parked && Within(point, cart.position - Origin, 1.05f))
+                return Control.Brake;
             if (!gateRaised && Within(point,Crank,.95f)) return Control.Crank;
             if (revealed && !answered && peekTime > 2.25f && Within(point, Booth + Vector3.back*.85f, 1.18f))
                 return Control.Knock;
@@ -286,12 +288,6 @@ namespace GameTwo
                 case Control.Brake:
                     brakeReleased = true;
                     Play(metal, cart.position - Origin, .55f);
-                    break;
-                case Control.Cart:
-                    cartFrom = cart.position;
-                    cartTime = 0f;
-                    wagon = wagon == Cart.DeadEnd ? Cart.Returning : Cart.Moving;
-                    Play(metal, cart.position - Origin, .75f);
                     break;
                 case Control.Crank:
                     if (wagon == Cart.Docked && !radioHeard)
@@ -379,6 +375,19 @@ namespace GameTwo
         {
             boss = state;
             bossTime = 0f;
+        }
+
+        void TryPushCart(LaundryDoll player, Vector2 input)
+        {
+            if (boss != Boss.Gone || !brakeReleased || wagon is not (Cart.Parked or Cart.DeadEnd))
+                return;
+
+            bool reverse = wagon == Cart.DeadEnd;
+            if (!player.Presses(cartBody, input, reverse ? Vector3.left : Vector3.right)) return;
+            cartFrom = cart.position;
+            cartTime = 0f;
+            wagon = reverse ? Cart.Returning : Cart.Moving;
+            Play(metal, cart.position - Origin, .75f);
         }
 
         void TickCart(LaundryDoll player, float dt)

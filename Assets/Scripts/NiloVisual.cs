@@ -71,6 +71,8 @@ namespace GameTwo
         {
             public Transform Shoulder, Elbow, Wrist;
             public Vector3 PalmOffset, PalmNormal;
+            public Quaternion RestShoulder, RestElbow, RestWrist;
+            public (Transform bone, Quaternion rest, float bend)[] FingerJoints;
         }
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
@@ -104,12 +106,28 @@ namespace GameTwo
                 leftArm.PalmOffset = leftArm.Wrist.InverseTransformVector(Vector3.Reflect(palm, acrossBody));
                 leftArm.PalmNormal = leftArm.Wrist.InverseTransformDirection(Vector3.Reflect(normal, acrossBody));
             }
-            PushArm FindArm(string side) => new PushArm
+            PushArm FindArm(string side)
             {
-                Shoulder = Array.Find(skeleton, bone => bone.name == "Brazo." + side),
-                Elbow = Array.Find(skeleton, bone => bone.name == "Antebrazo." + side),
-                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side)
-            };
+                Transform shoulder = Array.Find(skeleton, bone => bone.name == "Brazo." + side);
+                Transform elbow = Array.Find(skeleton, bone => bone.name == "Antebrazo." + side);
+                Transform wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side);
+                var fingers = new System.Collections.Generic.List<(Transform, Quaternion, float)>();
+                foreach (var name in new[] { "Índice.Base.", "Índice.Punta.", "Medio.Base.", "Medio.Punta." })
+                {
+                    Transform joint = Array.Find(skeleton, bone => bone.name == name + side);
+                    if (joint) fingers.Add((joint, joint.localRotation, name.Contains(".Base.") ? 8f : 12f));
+                }
+                return new PushArm
+                {
+                    Shoulder = shoulder,
+                    Elbow = elbow,
+                    Wrist = wrist,
+                    RestShoulder = shoulder ? shoulder.localRotation : Quaternion.identity,
+                    RestElbow = elbow ? elbow.localRotation : Quaternion.identity,
+                    RestWrist = wrist ? wrist.localRotation : Quaternion.identity,
+                    FingerJoints = fingers.ToArray()
+                };
+            }
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
@@ -317,23 +335,48 @@ namespace GameTwo
                 if (!arm.Wrist || !arm.Shoulder || !arm.Elbow || arm.PalmOffset == Vector3.zero) return;
 
                 float side = Mathf.Sign(arm.Shoulder.position.z - pivot.position.z);
-                Vector3 sample = stone + new Vector3(-.83f, .126f, side * .145f);
+                Vector3 sample = stone + new Vector3(-.83f, .225f, side * .14f);
                 if (!surface.Raycast(new Ray(sample, Vector3.right), out var hit, 1.10f)) return;
 
                 Transform wrist = arm.Wrist;
-                Vector3 palmOffset = wrist.TransformVector(arm.PalmOffset);
-                Vector3 along = palmOffset.normalized;
-                Vector3 tangent = Vector3.ProjectOnPlane(Vector3.up, hit.normal).normalized;
-                Vector3 fingers = (tangent + hit.normal * .12f).normalized;
-                Vector3 dorsal = wrist.TransformDirection(arm.PalmNormal);
-                Quaternion align = Quaternion.LookRotation(fingers, hit.normal) *
-                    Quaternion.Inverse(Quaternion.LookRotation(along, dorsal));
-                Quaternion turn = Quaternion.Slerp(Quaternion.identity, align, braceWeight);
-                Quaternion rotateWrist = turn * wrist.rotation;
-                Vector3 target = hit.point + hit.normal * .027f - turn * palmOffset;
-                PlaceWrist(arm, Vector3.Lerp(wrist.position, target, braceWeight),
-                    Vector3.down + Vector3.forward * (Mathf.Sign(side) * .52f));
-                wrist.rotation = rotateWrist;
+                Vector3 normal = Vector3.Slerp((hit.point - stone).normalized, hit.normal, .35f);
+                Vector3 fingers = Vector3.ProjectOnPlane(Vector3.up + Vector3.forward * (.12f * side), normal);
+                Quaternion flat = Quaternion.LookRotation(fingers, normal) *
+                    Quaternion.Inverse(Quaternion.LookRotation(arm.PalmOffset, arm.PalmNormal));
+                Quaternion desired = Quaternion.Slerp(wrist.rotation, flat, braceWeight);
+                Vector3 pad = hit.point + normal * .015f;
+                Vector3 offset = wrist.InverseTransformDirection(wrist.TransformVector(arm.PalmOffset));
+                Vector3 start = wrist.position;
+                Vector3 guide = -fingers.normalized + Vector3.down * .32f + Vector3.forward * (side * .32f);
+                Quaternion shoulderStart = Quaternion.Slerp(arm.Shoulder.localRotation, arm.RestShoulder, braceWeight);
+                Quaternion elbowStart = Quaternion.Slerp(arm.Elbow.localRotation, arm.RestElbow, braceWeight);
+                Quaternion supported = desired;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    arm.Shoulder.localRotation = shoulderStart;
+                    arm.Elbow.localRotation = elbowStart;
+                    PlaceWrist(arm, Vector3.Lerp(start, pad - supported * offset, braceWeight), guide);
+
+                    // Share the roll across the arm, then use the limited wrist pose to place the pad.
+                    Vector3 upper = (arm.Elbow.position - arm.Shoulder.position).normalized;
+                    Vector3 forearm = (wrist.position - arm.Elbow.position).normalized;
+                    Quaternion neutral = arm.Elbow.rotation * arm.RestWrist;
+                    float roll = Vector3.SignedAngle(Vector3.ProjectOnPlane(neutral * arm.PalmNormal, forearm),
+                        Vector3.ProjectOnPlane(desired * arm.PalmNormal, forearm), forearm);
+                    roll = Mathf.Clamp(roll, -110f, 110f) * braceWeight;
+                    Quaternion turnedElbow = Quaternion.AngleAxis(roll, forearm) * arm.Elbow.rotation;
+                    arm.Shoulder.rotation = Quaternion.AngleAxis(roll * .28f, upper) * arm.Shoulder.rotation;
+                    arm.Elbow.rotation = turnedElbow;
+                    supported = Quaternion.RotateTowards(turnedElbow * arm.RestWrist, desired, 42f);
+                    wrist.rotation = supported;
+                }
+
+                Vector3 curlAxis = wrist.TransformDirection(Vector3.Cross(arm.PalmOffset, arm.PalmNormal).normalized);
+                foreach (var (bone, rest, bend) in arm.FingerJoints)
+                {
+                    bone.localRotation = Quaternion.Slerp(bone.localRotation, rest, braceWeight);
+                    bone.rotation = Quaternion.AngleAxis(-bend * braceWeight, curlAxis) * bone.rotation;
+                }
             }
         }
 

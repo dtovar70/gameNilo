@@ -5,6 +5,7 @@ Shader "Game 2/Fibra húmeda de la trampa"
         _MainTex ("UV", 2D) = "white" {}
         _BumpStrength ("Relieve de la fibra", Range(0, .5)) = .18
         _Exposure ("Fibra bajo las hojas", Range(0, 1)) = .25
+        _Coverage ("Visibilidad de la cuerda", Range(0, 1)) = 1
     }
     SubShader
     {
@@ -13,12 +14,13 @@ Shader "Game 2/Fibra húmeda de la trampa"
         #pragma target 3.0
         #pragma surface surf Standard addshadow
 
-        half _BumpStrength, _Exposure;
+        half _BumpStrength, _Exposure, _Coverage;
 
         struct Input
         {
             float2 uv_MainTex;
             float3 viewDir;
+            float4 screenPos;
             fixed4 color : COLOR;
         };
 
@@ -32,6 +34,12 @@ Shader "Game 2/Fibra húmeda de la trampa"
 
         void surf(Input i, inout SurfaceOutputStandard o)
         {
+            if (_Coverage < 1)
+            {
+                float2 pixel = i.screenPos.xy * _ScreenParams.xy / i.screenPos.w;
+                float stipple = frac(52.9829189 * frac(dot(pixel,float2(.06711056,.00583715))));
+                clip(_Coverage - stipple);
+            }
             float2 uv = i.uv_MainTex;
             half weave = fiber(uv);
             half du = fiber(uv + float2(.0028, 0)) - weave;

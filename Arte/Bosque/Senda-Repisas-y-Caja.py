@@ -142,14 +142,14 @@ def face_block(mesh, location, size, tone, grain='x', battered=0.):
         mesh.face(rim[d],rim[c],rim[b],rim[a])
 
 
-def blades(mesh,x,y,z,h):
-    direction=RNG.random()*tau
+def blades(mesh,x,y,z,h,rng=RNG):
+    direction=rng.random()*tau
     forward=game(cos(direction),0,sin(direction))
     across=game(-forward.z,0,forward.x)
     stem=game(x,y-.012,z)
-    width=RNG.uniform(.009,.026)
+    width=rng.uniform(.009,.026)
     palette=((.35,.414,.228),(.397,.451,.253),(.277,.354,.201),(.469,.456,.251),(.318,.383,.206))
-    tone=RNG.choice(palette)
+    tone=rng.choice(palette)
     rows=[]
     for step,taper in ((0.,.64),(.33,1.),(.70,.61)):
         spine=stem+game(0,h*step,0)+forward*(h*step**1.65*.50)

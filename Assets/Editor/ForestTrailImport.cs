@@ -7,7 +7,8 @@ namespace GameTwo
         void OnPreprocessModel()
         {
             bool route = assetPath == "Assets/Resources/Claro/RepisasDelBosque.fbx";
-            if (!route && assetPath != "Assets/Resources/Claro/CajaDelBosque.fbx") return;
+            if (!route && assetPath != "Assets/Resources/Claro/BordeRocosoRellano.fbx" &&
+                assetPath != "Assets/Resources/Claro/CajaDelBosque.fbx") return;
 
             var importer = (ModelImporter)assetImporter;
             importer.importAnimation = false;

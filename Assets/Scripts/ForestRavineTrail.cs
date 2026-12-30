@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.Rendering;
-using static GameTwo.GameLanguage;
 
 namespace GameTwo
 {
@@ -22,8 +21,7 @@ namespace GameTwo
         Material soil, rock, grass, bark, wood, iron, haze;
         PhysicsMaterial crateContact;
         Vector3 pushDirection;
-        internal bool Gripped { get; private set; }
-        internal Collider CrateCollider => crate.GetComponent<BoxCollider>();
+        internal Collider CrateCollider { get; private set; }
         internal float WakeShift { get; private set; } = WestShift;
 
         internal static ForestRavineTrail Create(Transform forest)
@@ -101,6 +99,8 @@ namespace GameTwo
                 }
             }
 
+            AddRockyRim();
+
             var wall = new GameObject("Colisión · Frente del desnivel");
             wall.transform.SetParent(transform, false);
             var wallCollider = wall.AddComponent<BoxCollider>();
@@ -119,6 +119,7 @@ namespace GameTwo
             var shape = cargo.AddComponent<BoxCollider>();
             shape.center = Vector3.up * (CrateHeight * .5f);
             shape.size = new Vector3(CrateWidth, CrateHeight, CrateDepth);
+            CrateCollider = shape;
             shape.sharedMaterial = crateContact;
             crate = cargo.AddComponent<Rigidbody>();
             crate.mass = 22f;
@@ -131,6 +132,31 @@ namespace GameTwo
             AddLight("Reflejo · Raíces del árbol grande", new Vector3(-48.03f, 1.44f, 3.66f), .51f, 3.62f);
             AddLight("Reflejo · Salida sobre el musgo", new Vector3(-22.55f, 2.86f, -.40f), 1.04f, 3.66f);
             AddLight("Reflejo · Estratos de la repisa", new Vector3(-23.62f, 1.26f, -2.39f), .61f, 3.18f);
+        }
+
+        void AddRockyRim()
+        {
+            var rim = Resources.Load<GameObject>("Claro/BordeRocosoRellano");
+            if (!rim) return;
+
+            var detail = Instantiate(rim, transform);
+            detail.name = "Borde rocoso · Lado de la cámara";
+            var pathSoil = Resources.Load<Material>("Claro/TierraDelSendero");
+            var rockFill = new MaterialPropertyBlock();
+            rockFill.SetFloat("_LeafLight", .072f);
+            foreach (var part in detail.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (part.name.StartsWith("Tierra"))
+                    part.sharedMaterial = pathSoil ? pathSoil : soil;
+                else if (part.name.StartsWith("Briznas"))
+                    part.sharedMaterial = grass;
+                else
+                {
+                    part.sharedMaterial = rock;
+                    part.SetPropertyBlock(rockFill);
+                }
+                part.shadowCastingMode = ShadowCastingMode.Off;
+            }
         }
 
         void ExtendWakeForest()
@@ -188,51 +214,28 @@ namespace GameTwo
             rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(focus - crossView), blend);
         }
 
-        bool FindPushFace(LaundryDoll doll, out Vector3 inward)
+        internal bool TryPush(LaundryDoll doll, Vector2 input, float delta)
         {
             Vector3 offset = doll.Position - crate.position;
-            float x = Mathf.Abs(offset.x) / CrateWidth;
-            float z = Mathf.Abs(offset.z) / CrateDepth;
-            bool alongX = x >= z;
-            inward = alongX ? Vector3.left * Mathf.Sign(offset.x) : Vector3.back * Mathf.Sign(offset.z);
-            float reach = alongX ? Mathf.Abs(offset.x) - CrateWidth * .5f : Mathf.Abs(offset.z) - CrateDepth * .5f;
-            float across = alongX ? Mathf.Abs(offset.z) : Mathf.Abs(offset.x);
-            float faceWidth = alongX ? CrateDepth : CrateWidth;
-            return doll.Grounded && reach >= .08f && reach < .81f && across < faceWidth * .5f + .26f &&
-                Mathf.Abs(offset.y) < .36f;
-        }
+            bool alongX = Mathf.Abs(offset.x) / CrateWidth >= Mathf.Abs(offset.z) / CrateDepth;
+            Vector3 inward = alongX ? Vector3.left * Mathf.Sign(offset.x) : Vector3.back * Mathf.Sign(offset.z);
+            if (Mathf.Abs(offset.y) >= .36f ||
+                !doll.Presses(CrateCollider, input, inward, pushDirection == inward ? .04f : .01f))
+                return false;
 
-        internal string ActionLabel(LaundryDoll doll)
-        {
-            if (Gripped) return Localize("Soltar caja", "Let go of the crate");
-            return FindPushFace(doll, out _) ? Localize("Empujar caja", "Push the crate") : null;
-        }
-
-        internal void TryGrip(LaundryDoll doll)
-        {
-            if (FindPushFace(doll, out pushDirection)) Gripped = true;
-        }
-
-        internal void Push(LaundryDoll doll, Vector2 input, bool release, float delta)
-        {
-            if (release)
-            {
-                Stop(doll);
-                return;
-            }
+            pushDirection = inward;
             var at = crate.position;
-            float half = pushDirection.x != 0f ? CrateWidth * .5f : CrateDepth * .5f;
-            Vector3 stance = at - pushDirection * (half + .27f);
-            Vector3 distance = doll.Position - stance;
-            distance.y = 0f;
-            Vector3 intent = new Vector3(input.x, 0f, input.y);
-            float request = Vector3.Dot(intent, pushDirection);
-            float remaining = DistanceAvailable(at);
-            float speed = distance.sqrMagnitude < .030f && request > .12f
-                ? Mathf.Clamp(remaining / Mathf.Max(delta, Time.fixedDeltaTime), 0f, PushSpeed) : 0f;
-            var brace = at + pushDirection * (.265f - half) + Vector3.up * .38f;
-            doll.PushCrate(stance + pushDirection * (speed * delta), brace, pushDirection, 1.70f, delta);
-            crate.linearVelocity = pushDirection * speed + Vector3.up * crate.linearVelocity.y;
+            float half = (alongX ? CrateWidth : CrateDepth) * .5f;
+            float acrossLimit = (alongX ? CrateDepth : CrateWidth) * .5f - .15f;
+            float across = Mathf.Clamp(alongX ? offset.z : offset.x, -acrossLimit, acrossLimit);
+            Vector3 face = at - inward * half + (alongX ? Vector3.forward : Vector3.right) * across;
+            Vector3 stance = face - inward * .27f;
+            float speed = Mathf.Clamp(DistanceAvailable(at) / Mathf.Max(delta, Time.fixedDeltaTime), 0f,
+                PushSpeed * Mathf.Abs(alongX ? input.x : input.y));
+            doll.PushCrate(stance + inward * (speed * delta), face + inward * .265f + Vector3.up * .38f,
+                inward, 1.70f, delta);
+            crate.linearVelocity = inward * speed + Vector3.up * crate.linearVelocity.y;
+            return true;
         }
 
         float DistanceAvailable(Vector3 at)
@@ -244,8 +247,8 @@ namespace GameTwo
 
         internal void Stop(LaundryDoll doll)
         {
-            if (!Gripped) return;
-            Gripped = false;
+            if (pushDirection == Vector3.zero) return;
+            pushDirection = Vector3.zero;
             crate.linearVelocity = new Vector3(0f, crate.linearVelocity.y, 0f);
             doll.EndBracedPush();
         }

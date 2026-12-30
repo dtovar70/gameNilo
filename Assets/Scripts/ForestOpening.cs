@@ -193,6 +193,7 @@ namespace GameTwo
             if (hud.Pause || (paused && hud.Action))
             {
                 paused = !paused;
+                if (paused && ravineTrail) ravineTrail.Stop(doll);
                 rabbitLesson?.SetPaused(paused);
                 trailNets?.SetPaused(paused);
                 hud.Clear();
@@ -242,7 +243,7 @@ namespace GameTwo
         void FrameExploration(Vector3 player, ref Vector3 position, ref Quaternion rotation)
         {
             float x = player.x;
-            float opening = 1f - EaseAlong(2.05f, 7.95f, x);
+            float opening = 1f - EaseAlong(2.05f, 4.40f, x);
             if (opening > 0f)
             {
                 // Shift the viewpoint around the large foreground trunk where the two forest stretches meet.
@@ -267,12 +268,13 @@ namespace GameTwo
             bool climbing = rockClimb && rockClimb.Advance(doll, input, jump, quiet, delta);
             bool chapterControlsMovement = serviceChapter?.BlocksMovement ?? false;
             bool pullingRabbitCord = rabbitLesson?.BlocksMovement == true;
-            bool grippingCrate = ravineTrail && ravineTrail.Gripped;
             bool trailNetControlsMovement = trailNets && trailNets.BlocksMovement;
-            if (grippingCrate) ravineTrail.Push(doll, input, use || jump, delta);
-            bool step = (!grippingCrate || jump) && !climbing && !chapterControlsMovement && !pullingRabbitCord &&
-                !trailNetControlsMovement && !(lumberjack && lumberjack.BlocksMovement) &&
-                doll.Move(input, jump, quiet, run, false, delta);
+            bool canMove = !climbing && !chapterControlsMovement && !pullingRabbitCord &&
+                !(lumberjack && lumberjack.BlocksMovement);
+            bool walking = canMove && !trailNetControlsMovement;
+            bool pushingCrate = walking && !jump && ravineTrail && ravineTrail.TryPush(doll, input, delta);
+            if (ravineTrail && !pushingCrate) ravineTrail.Stop(doll);
+            bool step = walking && !pushingCrate && doll.Move(input, jump, quiet, run, false, delta);
             Vector3 safePosition = Start;
             bool recovering = ravineTrail && ravineTrail.Recover(doll.Position, out safePosition);
             if (!recovering)
@@ -285,15 +287,12 @@ namespace GameTwo
                 if (trailNets) trailNets.Recover();
                 doll.Teleport(safePosition);
             }
-            bool netInteraction = trailNets && trailNets.ActionLabel() != null;
-            if (trailNets && !recovering && trailNets.Advance(input, jump, use && !grippingCrate, delta))
+            if (trailNets && !recovering && trailNets.Advance(canMove && !pushingCrate ? input : Vector2.zero,
+                jump, use, delta))
             {
                 recovering = true;
                 hud.Clear();
             }
-            if (ravineTrail && use && !grippingCrate && !jump && !recovering &&
-                !netInteraction && !trailNetControlsMovement)
-                ravineTrail.TryGrip(doll);
             if (lumberjack)
             {
                 lumberjack.Advance(doll, input, step && !recovering, !wasGrounded && doll.Grounded && !recovering,
@@ -305,7 +304,8 @@ namespace GameTwo
                 }
             }
             if (serviceChapter != null)
-                serviceChapter.Advance(doll, use && !climbing && !recovering && !lumberjack.BlocksMovement, delta);
+                serviceChapter.Advance(doll, walking && !jump && !pushingCrate && !recovering ? input : Vector2.zero,
+                    use && !climbing && !recovering && !lumberjack.BlocksMovement, delta);
             Vector3 position = doll.Position;
             rabbitLesson?.Advance(position, use && !climbing && !recovering && !chapterControlsMovement &&
                 !trailNetControlsMovement && !(lumberjack && lumberjack.BlocksMovement), delta);
@@ -416,6 +416,7 @@ namespace GameTwo
             if (trailNets)
                 trailNets.Frame(position, groundHeight, CameraAnchorX + cameraOffset.x, ref stagedPosition, ref stagedRotation);
             rabbitLesson?.Frame(position, ref stagedPosition, ref stagedRotation);
+            if (trailNets) trailNets.ClearFirstNetSightline(stagedPosition, position, delta);
             view.transform.SetPositionAndRotation(stagedPosition, stagedRotation);
             float pathField = Mathf.Lerp(Mathf.Lerp(Mathf.Lerp(sideField, 57f, climb), 48f, lookout), 62f, bridge);
             view.fieldOfView = Mathf.Lerp(Mathf.Lerp(pathField, 46f, wallView), 48f + 5f * refugeView + 3f * pursuitView, upperView);
@@ -462,8 +463,8 @@ namespace GameTwo
             }
         }
 
-        string ExplorationAction() => trailNets?.ActionLabel() ?? ravineTrail?.ActionLabel(doll) ??
-            rabbitLesson?.ActionLabel(doll.Position) ?? serviceChapter?.ActionLabel(doll.Position);
+        string ExplorationAction() => trailNets?.ActionLabel() ?? rabbitLesson?.ActionLabel(doll.Position) ??
+            serviceChapter?.ActionLabel(doll.Position);
 
         void OnDestroy()
         {

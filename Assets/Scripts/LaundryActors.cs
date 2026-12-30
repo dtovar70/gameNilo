@@ -97,6 +97,22 @@ namespace GameTwo
             visual.HoldStoneContact(stone, contact);
         }
 
+        internal bool Presses(Collider surface, Vector2 input, Vector3 direction, float contactSlack = .01f)
+        {
+            if (!Grounded || !surface || !surface.enabled ||
+                Vector2.Dot(input, new Vector2(direction.x, direction.z)) <= .12f)
+                return false;
+
+            Bounds body = Controller.bounds;
+            float radius = Controller.radius;
+            Vector3 axis = body.center;
+            axis.y = Mathf.Clamp(surface.bounds.center.y, body.min.y + radius, body.max.y - radius);
+            Vector3 contact = surface.ClosestPoint(axis) - axis;
+            float distance = contact.magnitude;
+            return distance <= radius + Controller.skinWidth + contactSlack && distance > .001f &&
+                Vector3.Dot(contact, direction) >= distance * .55f;
+        }
+
         public float PushBraced(Vector3 target, Vector3 stone, float speed, float delta)
         {
             Resize(StandingHeight);

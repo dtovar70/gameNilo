@@ -8,6 +8,7 @@ namespace GameTwo
     {
         const float LiftHeight = 2.30f;
         const float RetryTime = 2.22f;
+        static readonly int RopeCoverage = Shader.PropertyToID("_Coverage");
 
         enum State { Armed, Capturing, Cleared }
         readonly List<(SkinnedMeshRenderer mesh, int close, int lift)> shapes = new();
@@ -17,11 +18,13 @@ namespace GameTwo
         Rigidbody accepted;
         BoxCollider barrier;
         Renderer leafCover;
+        SkinnedMeshRenderer upperRope;
         ParticleSystem scatter;
         Vector3 origin, start, retryPosition;
         Quaternion payloadRotation;
         float elapsed, fadeTail, payloadClearance;
         Vector2 footprint;
+        bool uncovered;
 
         internal bool Cleared => state == State.Cleared;
         internal bool HoldingPlayer => state == State.Capturing;
@@ -52,6 +55,7 @@ namespace GameTwo
                 mesh.localBounds = bounds;
                 shapes.Add((mesh, FindShape("Cerrar"), FindShape("Izar")));
                 mesh.enabled = mesh.name.EndsWith("Cabo superior", StringComparison.Ordinal);
+                if (mesh.enabled) upperRope = mesh;
             }
             if (shapes.Count != 3) throw new InvalidOperationException($"Faltan piezas en {name}");
 
@@ -116,6 +120,15 @@ namespace GameTwo
 
         protected abstract bool IsSolution(Rigidbody candidate);
 
+        protected void Uncover()
+        {
+            if (uncovered || state != State.Armed) return;
+            uncovered = true;
+            if (leafCover) leafCover.enabled = false;
+            foreach (var shape in shapes) shape.mesh.enabled = true;
+            ScatterLeaves();
+        }
+
         void OnTriggerEnter(Collider other) => Check(other);
         void OnTriggerStay(Collider other) => Check(other);
 
@@ -135,6 +148,12 @@ namespace GameTwo
             if (leafCover) leafCover.enabled = false;
             ScatterLeaves();
             foreach (var shape in shapes) shape.mesh.enabled = true;
+            if (upperRope)
+            {
+                var block = new MaterialPropertyBlock();
+                block.SetFloat(RopeCoverage, 1f);
+                upperRope.SetPropertyBlock(block);
+            }
             if (body)
             {
                 body.linearVelocity = Vector3.zero;
@@ -195,9 +214,10 @@ namespace GameTwo
             {
                 shape.mesh.SetBlendShapeWeight(shape.close, 0f);
                 shape.mesh.SetBlendShapeWeight(shape.lift, 0f);
-                shape.mesh.enabled = shape.mesh.name.EndsWith("Cabo superior", StringComparison.Ordinal);
+                shape.mesh.enabled = uncovered || shape.mesh.name.EndsWith("Cabo superior", StringComparison.Ordinal);
             }
-            if (leafCover) leafCover.enabled = true;
+            if (leafCover) leafCover.enabled = !uncovered;
+            if (upperRope) upperRope.SetPropertyBlock(null);
             return true;
         }
 
