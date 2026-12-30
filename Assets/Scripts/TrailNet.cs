@@ -24,7 +24,6 @@ namespace GameTwo
         Quaternion payloadRotation;
         float elapsed, fadeTail, payloadClearance;
         Vector2 footprint;
-        bool uncovered;
 
         internal bool Cleared => state == State.Cleared;
         internal bool HoldingPlayer => state == State.Capturing;
@@ -120,15 +119,6 @@ namespace GameTwo
 
         protected abstract bool IsSolution(Rigidbody candidate);
 
-        protected void Uncover()
-        {
-            if (uncovered || state != State.Armed) return;
-            uncovered = true;
-            if (leafCover) leafCover.enabled = false;
-            foreach (var shape in shapes) shape.mesh.enabled = true;
-            ScatterLeaves();
-        }
-
         void OnTriggerEnter(Collider other) => Check(other);
         void OnTriggerStay(Collider other) => Check(other);
 
@@ -214,9 +204,9 @@ namespace GameTwo
             {
                 shape.mesh.SetBlendShapeWeight(shape.close, 0f);
                 shape.mesh.SetBlendShapeWeight(shape.lift, 0f);
-                shape.mesh.enabled = uncovered || shape.mesh.name.EndsWith("Cabo superior", StringComparison.Ordinal);
+                shape.mesh.enabled = shape.mesh == upperRope;
             }
-            if (leafCover) leafCover.enabled = !uncovered;
+            if (leafCover) leafCover.enabled = true;
             if (upperRope) upperRope.SetPropertyBlock(null);
             return true;
         }

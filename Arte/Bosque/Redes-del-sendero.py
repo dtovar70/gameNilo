@@ -21,9 +21,11 @@ Mesh, game, coord, tube, strand, material, surface, rubble, blades, smooth = (
 )
 ROCK_X, LIP, ROCK_Z = 5.10, 11.58, .38
 ROCK_SPAWN_Z = 1.28
+ROCK_RAMP = (7.88, 14.08, ROCK_Z - 1.38, ROCK_Z + 1.38)
 BOTTLE_X, BOTTLE_Z = 24.72, -.73
 BOTTLE_LIFT, BOTTLE_TURN = .063, radians(24.)
 SITES = ((13.48, .24), (28.48, .24))
+SECOND_RAMP = (SITES[1][0] - 1.15, SITES[1][0] + .69, -2.07, 1.76)
 RNG = Random(41373)
 
 
@@ -44,6 +46,33 @@ def zones(ground):
         return ground(x, z) + (.146 * hill + .010 * feather) * cross
 
     return rock_run, second_rise
+
+
+def terrain_height(x, z, bounds, grade):
+    x0, x1, z0, z1 = bounds
+    edge = min(x - x0, x1 - x, z - z0, z1 - z) + .065 * sin(x * 9.1 + z * 8.3)
+    return grade(x, z) - .052 * (1. - smooth(.02, .44, edge))
+
+
+def litter_surface(ground, grade, bounds):
+    x0, x1, z0, z1 = bounds
+
+    def floor(x, z):
+        base = ground(x, z)
+        if x0 <= x <= x1 and z0 <= z <= z1:
+            return max(base, terrain_height(x, z, bounds, grade))
+        return base
+
+    return floor
+
+
+def ground_leaf(mesh, floor, x, z, size, lift, tone):
+    height = floor(x, z)
+    start = len(mesh.rest)
+    NET['leaf'](mesh, x, height + lift, z, size, tone)
+    for i in range(start, len(mesh.rest)):
+        vx, vz, vy = mesh.rest[i]
+        mesh.rest[i] = (vx, vz, vy + floor(-vx, -vz) - height)
 
 
 def build_net(group, palette, variant, site, height_at):
@@ -110,6 +139,61 @@ def build_net(group, palette, variant, site, height_at):
     return ground
 
 
+def first_net_litter(cover, path, site, floor):
+    rng = Random(32719)
+    shades = ((.32,.245,.155),(.39,.30,.186),(.45,.345,.215),(.36,.328,.203),(.28,.246,.164))
+
+    def drop(mesh, x, z, size, lift):
+        ground_leaf(mesh, floor, x, z, size, lift, rng.choice(shades))
+
+    # Keep the original random sequence for the other trap and surrounding forest.
+    leaf_rng = NET['RNG'].getstate()
+    try:
+        for _ in range(1430):
+            angle = rng.uniform(0., tau)
+            radius = sqrt(rng.random()) * (1. + .11 * sin(angle * 3.) + .07 * cos(angle * 5.))
+            x = site[0] + .91 * cos(angle) * radius
+            z = site[1] + 2.49 * sin(angle) * radius
+            drop(cover, x, z, rng.uniform(.13, .28), rng.uniform(.014, .048))
+
+        for _ in range(2750):
+            x, z = rng.uniform(7.6, 15.7), rng.uniform(-2.55, 3.04)
+            across = abs(z - ROCK_Z + .29 * sin(.89 * x))
+            edge = smooth(7.6, 9.07, x) * (1. - smooth(14.58, 15.7, x))
+            edge *= 1. - smooth(1.02, 2.64, across)
+            clumps = .68 + .16 * sin(x * 2.5 + z * 3.2) + .16 * sin(x * 4.2 - z * 3.7)
+            if rng.random() > edge * clumps:
+                continue
+            drop(path, x, z, rng.uniform(.095, .231), rng.uniform(.012, .028))
+    finally:
+        NET['RNG'].setstate(leaf_rng)
+
+
+def second_net_litter(site, floor):
+    cover, path = Mesh(), Mesh()
+    rng = Random(97041)
+    shades = ((.31,.245,.167),(.39,.308,.214),(.43,.354,.238),(.35,.345,.228),(.30,.271,.186))
+    leaf_rng = NET['RNG'].getstate()
+    try:
+        for _ in range(4000):
+            along = rng.uniform(-5.65, 5.35)
+            across = rng.uniform(-3.22, 3.57)
+            edge = smooth(-5.65, -3.50, along) * (1. - smooth(3.20, 5.35, along))
+            depth = abs(across - .34 * sin(.94 * along + .81))
+            edge *= 1. - smooth(1.22, 3.34, depth)
+            clumps = (.52 + .15 * sin(along * 1.84 + across * 2.30)
+                      + .13 * cos(along * 2.62 - across * 1.85))
+            if rng.random() > edge * clumps:
+                continue
+            footprint = (along / .83) ** 2 + (across / 2.35) ** 2
+            lifts = rng.random() < .52 * (1. - smooth(.36, 1., footprint))
+            ground_leaf(cover if lifts else path, floor, site[0] + along, site[1] + across,
+                        rng.uniform(.093, .233), rng.uniform(.012, .032), rng.choice(shades))
+    finally:
+        NET['RNG'].setstate(leaf_rng)
+    return cover, path
+
+
 def leaf_cover(group, palette, site, height_at, index):
     leaves, margins = Mesh(), Mesh()
     shades = ((.41,.32,.21),(.32,.29,.205),(.43,.365,.245),(.37,.39,.26),(.46,.39,.267))
@@ -123,8 +207,14 @@ def leaf_cover(group, palette, site, height_at, index):
         if index == 2 and x > site[0] + .69:
             continue
         z = site[1] + 2.47 * sin(a) * spread
-        height = height_at(x,z) + RNG.uniform(.037,.096)
+        lift = RNG.uniform(.037,.096)
+        height = height_at(x,z) + (lift * .48 if index == 1 else lift)
         NET['leaf'](margins if loose else leaves,x,height,z,RNG.uniform(.10,.233),RNG.choice(shades))
+    if index == 1:
+        first_net_litter(leaves, margins, site, height_at)
+    else:
+        # Keep the original scatter draws above so the woodland and props stay in place.
+        leaves, margins = second_net_litter(site, height_at)
     cover=leaves.finish(f'Camuflaje · Red {index}',palette['leaves'],group,False)
     margins.finish(f'Hojarasca · Red {index}',palette['leaves'],group,False)
     for frame,value in ((1,False),(6,True)):
@@ -180,15 +270,12 @@ def surroundings(group, palette, original, paths, heights):
 
     def terrain_piece(t, u, x0, x1, z0, z1, grade):
         x, z = x0 + (x1-x0)*t, z0 + (z1-z0)*u
-        along = min(x - x0, x1 - x)
-        across = min(z - z0, z1 - z)
-        edge = min(along, across) + .065 * sin(x * 9.1 + z * 8.3)
         # Sink the outer seam into the forest floor where the two meshes meet.
-        return game(x, grade(x,z) - .052 * (1. - smooth(.02, .44, edge)), z)
+        return game(x, terrain_height(x, z, (x0, x1, z0, z1), grade), z)
 
     for index, (x0,x1,z0,z1,grade) in enumerate((
-        (7.88,14.08,ROCK_Z-1.38,ROCK_Z+1.38,paths[0]),
-        (SITES[1][0]-1.15,SITES[1][0]+.69,-2.07,1.76,paths[1])
+        (*ROCK_RAMP, paths[0]),
+        (*SECOND_RAMP, paths[1])
     ), 1):
         surface(f'Suelo · Subida de la red {index}', lambda t,u: terrain_piece(t,u,x0,x1,z0,z1,grade),
                 lambda p: (.31 + .026*sin(p.x*3+p.z), .32 + .028*cos(p.z*5+p.x), .234+.018*sin(p.z*3)),
@@ -405,6 +492,9 @@ def main(target):
     def original(x, z):
         return source(TRAIL['approach_origin'](x), z)
     paths=zones(original)
+    floors = tuple(litter_surface(original, path, bounds)
+                   for path, bounds in zip(paths, (ROCK_RAMP, SECOND_RAMP)))
+
     layout=bpy.data.collections.new('Dos pasos cerrados · piedra y palo')
     root.collection.children.link(layout)
     palette={
@@ -417,8 +507,8 @@ def main(target):
     }
     heights=[build_net(layout,palette,i,site,grade) for i,(site,grade) in enumerate(zip(SITES,paths),1)]
     surroundings(layout,palette,original,paths,heights)
-    for i,(site,grade) in enumerate(zip(SITES,paths),1):
-        leaf_cover(layout,palette,site,grade,i)
+    for i,(site,floor) in enumerate(zip(SITES,floors),1):
+        leaf_cover(layout,palette,site,floor,i)
     palette['glass'], palette['paper'] = bottle_materials()
     stone,bottle=props(root,palette)
     woodland(layout,palette,original)

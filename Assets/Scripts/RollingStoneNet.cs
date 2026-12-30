@@ -16,7 +16,6 @@ namespace GameTwo
                 return;
 
             Discovered = true;
-            Uncover();
         }
 
         protected override bool IsSolution(Rigidbody candidate) =>
