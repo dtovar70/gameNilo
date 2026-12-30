@@ -7,6 +7,7 @@ namespace GameTwo
     internal sealed class ForestRavineTrail : MonoBehaviour
     {
         internal const float WestShift = -22f;
+        internal const float RiverShift = 31f;
         const float Ledge = -23f;
         const float LedgeHeight = 1.79f;
         const float CrateWidth = 1.102f;
@@ -22,6 +23,8 @@ namespace GameTwo
         PhysicsMaterial crateContact;
         Vector3 pushDirection;
         internal bool Gripped { get; private set; }
+        internal Collider CrateCollider => crate.GetComponent<BoxCollider>();
+        internal float WakeShift { get; private set; } = WestShift;
 
         internal static ForestRavineTrail Create(Transform forest)
         {
@@ -61,11 +64,17 @@ namespace GameTwo
 
             var route = Instantiate(routeAsset, transform);
             route.name = "Bosque profundo · Grietas y rellano";
-            var terrain = GameObject.Find("Barranco del bosque").transform.Find("Relieve · Riberas y barranco");
+            if (route.transform.Find("Suelo · Antes de las grietas")) WakeShift = -40f;
+            var bank = GameObject.Find("Barranco del bosque").transform;
+            var terrain = bank.Find("Relieve · Riberas y barranco");
             var adjusted = route.transform.Find("Relieve readaptado").GetComponent<MeshFilter>();
             terrain.GetComponent<MeshFilter>().sharedMesh = adjusted.sharedMesh;
             terrain.GetComponent<MeshCollider>().sharedMesh = adjusted.sharedMesh;
             adjusted.gameObject.SetActive(false);
+            Vector3 originalTerrainPosition = terrain.position;
+            bank.position += Vector3.right * RiverShift;
+            // The exported terrain already spans both sides of the inserted path.
+            terrain.position = originalTerrainPosition;
             ExtendWakeForest();
 
             foreach (MeshRenderer part in route.GetComponentsInChildren<MeshRenderer>())
@@ -126,13 +135,14 @@ namespace GameTwo
 
         void ExtendWakeForest()
         {
+            Vector3 offset = Vector3.right * WakeShift;
             var oldEdge = transform.parent.Find("Límite oeste");
-            if (oldEdge) oldEdge.position += Vector3.right * WestShift;
+            if (oldEdge) oldEdge.position += offset;
             var west = GameObject.Find("Senda oeste · Antes del despertar");
             var openingGrass = GameObject.Find("Grama del despertar");
             if (west)
             {
-                GameObject copy = Instantiate(west, west.transform.position + Vector3.right * WestShift, west.transform.rotation, transform);
+                GameObject copy = Instantiate(west, west.transform.position + offset, west.transform.rotation, transform);
                 copy.name = "Senda oeste · Nueva llegada de Nilo";
                 foreach (Transform piece in copy.transform)
                     if (piece.name.StartsWith("Troncos") || piece.name.StartsWith("Árboles") || piece.name.StartsWith("Ramas"))
@@ -141,7 +151,7 @@ namespace GameTwo
             }
             if (openingGrass)
             {
-                Instantiate(openingGrass, openingGrass.transform.position + Vector3.right * WestShift,
+                Instantiate(openingGrass, openingGrass.transform.position + offset,
                     openingGrass.transform.rotation, transform).name = "Grama · Al despertar de Nilo";
                 openingGrass.SetActive(false);
             }

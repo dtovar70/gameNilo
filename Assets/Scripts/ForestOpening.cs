@@ -20,7 +20,8 @@ namespace GameTwo
         [SerializeField] bool simulateMobile;
 
         static readonly Vector3 OriginalStart = new Vector3(-30.45f, .08f, -.15f);
-        Vector3 Start => OriginalStart + (ravineTrail ? Vector3.right * ForestRavineTrail.WestShift : Vector3.zero);
+        float WakeShift => ravineTrail ? ravineTrail.WakeShift : 0f;
+        Vector3 Start => OriginalStart + Vector3.right * WakeShift;
         // The bridge and encounter shots are authored relative to this point on the main route.
         const float CameraAnchorX = -4.50f;
         const float PathLightLead = 1.65f;
@@ -56,12 +57,19 @@ namespace GameTwo
 
         internal bool CanAdvanceWorld => !paused && !reloading && prologue == null;
         internal Vector3 PlayerPosition => doll.Position;
+        internal float RiverOffset => ravineTrail ? ForestRavineTrail.RiverShift : 0f;
 
         void Awake()
         {
             doll = new LaundryDoll(transform, wakeClip, sleepingFace, rockClimb ? rockClimb.Animation : null, DepthAt);
             doll.Root.gameObject.tag = "Player";
             if (riverCrossing) ravineTrail = ForestRavineTrail.Create(transform);
+            if (ravineTrail)
+            {
+                var eastEdge = transform.Find("Límite este");
+                if (eastEdge) eastEdge.position += Vector3.right * RiverOffset;
+                if (lumberjack) lumberjack.MoveEast(RiverOffset);
+            }
             doll.Teleport(Start);
             if (rockClimb)
             {
@@ -81,7 +89,7 @@ namespace GameTwo
             view.transform.SetPositionAndRotation(openingPosition, openingRotation);
             if (playerLight)
             {
-                if (ravineTrail) playerLight.transform.position += Vector3.right * ForestRavineTrail.WestShift;
+                playerLight.transform.position += Vector3.right * WakeShift;
                 pathSpotAngle = playerLight.spotAngle;
                 pathLightIntensity = playerLight.intensity;
                 lightOffset = playerLight.transform.position - new Vector3(Start.x, 0f, Start.z);
@@ -102,7 +110,7 @@ namespace GameTwo
                 }
             }
             hud = new LaundryHud(Application.isMobilePlatform || simulateMobile);
-            leaves = new ForestLeaves(transform, leafMesh, leafMaterial, bridgeLeafSources);
+            leaves = new ForestLeaves(transform, leafMesh, leafMaterial, bridgeLeafSources, RiverOffset);
             leaves.Prime(doll.Position);
             previousShadows = QualitySettings.shadows;
             previousFrameRate = Application.targetFrameRate;
@@ -119,11 +127,53 @@ namespace GameTwo
                 doll.Teleport(start);
                 prologue = new ForestPrologue(view, playerLight, doll, dreamFigure, wakeClip.length);
             }
-            if (lumberjack) serviceChapter = new ForestServiceChapter(transform, lumberjack);
+            if (lumberjack) serviceChapter = new ForestServiceChapter(transform, lumberjack, RiverOffset);
             if (riverCrossing)
             {
                 rabbitLesson = ForestRabbitLesson.Create(this, doll, leafMesh, leafMaterial);
                 if (ravineTrail) trailNets = ForestTrailNets.Create(this, doll, leafMesh, leafMaterial);
+            }
+            ForestSceneryCollisions.AddTo(gameObject.scene, ravineTrail ? ravineTrail.CrateCollider : null);
+            ApplyPathSoil();
+        }
+
+        static readonly System.Collections.Generic.HashSet<string> PathSoils = new(System.StringComparer.Ordinal)
+        {
+            "Tierra del tramo oeste",
+            "Relieve · Tierra y musgo",
+            "Relieve · Riberas y barranco",
+            "Suelo · Antes de las grietas",
+            "Suelo · Camino del oeste",
+            "Musgo · 1 · Partida",
+            "Musgo · 1 · Llegada",
+            "Musgo · 2 · Partida",
+            "Musgo · 2 · Llegada",
+            "Musgo · Rellano del bosque",
+            "Transición visual · Tierra de la bajada",
+            "Suelo · Subida de la red 1",
+            "Suelo · Subida de la red 2",
+        };
+
+        void ApplyPathSoil()
+        {
+            var material = Resources.Load<Material>("Claro/TierraDelSendero");
+            if (!material) return;
+
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+            {
+                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (!PathSoils.Contains(renderer.name)) continue;
+                    if (renderer.name == "Relieve · Riberas y barranco")
+                    {
+                        var shore = new MaterialPropertyBlock();
+                        renderer.GetPropertyBlock(shore);
+                        shore.SetVector("_FinSendero", new Vector4(12.4f + RiverOffset, 16.4f + RiverOffset, 0f, 0f));
+                        shore.SetFloat("_LeafLight", renderer.sharedMaterial.GetFloat("_LeafLight"));
+                        renderer.SetPropertyBlock(shore);
+                    }
+                    renderer.sharedMaterial = material;
+                }
             }
         }
 
@@ -172,15 +222,16 @@ namespace GameTwo
         static float EaseAlong(float start, float end, float x) =>
             Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(start, end, x));
 
-        static float ClearingRoom(float x)
+        float ClearingRoom(float x)
         {
-            float lowForest = EaseAlong(-35.30f + ForestRavineTrail.WestShift, -32.20f + ForestRavineTrail.WestShift, x) *
+            float lowForest = EaseAlong(-35.30f + WakeShift, -32.20f + WakeShift, x) *
                 (1f - EaseAlong(2.95f, 6.72f, x));
-            float highForest = EaseAlong(53.6f, 57.85f, x) * (1f - EaseAlong(62.7f, 67.25f, x));
+            float eastX = x - RiverOffset;
+            float highForest = EaseAlong(53.6f, 57.85f, eastX) * (1f - EaseAlong(62.7f, 67.25f, eastX));
             return Mathf.Max(lowForest, highForest);
         }
 
-        static Vector2 DepthAt(float x)
+        Vector2 DepthAt(float x)
         {
             Vector2 path = LaundryDoll.PathDepth;
             // The back edge tapers toward the entrances to the narrow passages.
@@ -188,7 +239,7 @@ namespace GameTwo
             return path;
         }
 
-        static void FrameExploration(Vector3 player, ref Vector3 position, ref Quaternion rotation)
+        void FrameExploration(Vector3 player, ref Vector3 position, ref Quaternion rotation)
         {
             float x = player.x;
             float opening = 1f - EaseAlong(2.05f, 7.95f, x);
@@ -204,7 +255,8 @@ namespace GameTwo
                 position = Vector3.Lerp(position, widePosition, opening);
             }
 
-            float upperClearing = EaseAlong(51.6f, 56.1f, x) * (1f - EaseAlong(63.5f, 67.4f, x));
+            float eastX = x - RiverOffset;
+            float upperClearing = EaseAlong(51.6f, 56.1f, eastX) * (1f - EaseAlong(63.5f, 67.4f, eastX));
             position += new Vector3(.65f, .25f, -2.45f) * upperClearing;
             rotation = Quaternion.Slerp(rotation, Quaternion.Euler(5f, 14f, 0f), upperClearing);
         }
@@ -258,7 +310,8 @@ namespace GameTwo
             rabbitLesson?.Advance(position, use && !climbing && !recovering && !chapterControlsMovement &&
                 !trailNetControlsMovement && !(lumberjack && lumberjack.BlocksMovement), delta);
             if (doll.Grounded || climbing || recovering) groundHeight = position.y;
-            bool canPressGrass = !climbing && doll.Grounded && position.x > 43.24f && position.y > 7.35f;
+            float eastX = position.x - RiverOffset;
+            bool canPressGrass = !climbing && doll.Grounded && eastX > 43.24f && position.y > 7.35f;
             UpdateGrassFoot(leftBoot, LeftBootContact, ref leftPressure, canPressGrass, delta);
             UpdateGrassFoot(rightBoot, RightBootContact, ref rightPressure, canPressGrass, delta);
             bool atWall = rockClimb && (rockClimb.Attached || rockClimb.CanGrab(doll));
@@ -343,7 +396,7 @@ namespace GameTwo
             Vector3 wallPosition = new Vector3(CameraAnchorX + cameraOffset.x - 3.28f, sidePosition.y + cameraLift * 1.14f - .22f,
                 sidePosition.z + cameraOffset.y + 1.12f);
             Quaternion wallRotation = Quaternion.LookRotation(new Vector3(4.15f, .37f, 6.74f));
-            float upperView = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(48.8f, 54f, position.x));
+            float upperView = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(48.8f, 54f, eastX));
             float encounterView = lumberjack ? Mathf.SmoothStep(0f, 1f,
                 Mathf.InverseLerp(lumberjack.Lookout - 7f, lumberjack.Lookout + .15f, position.x)) : 0f;
             Vector3 upperPosition = new Vector3(CameraAnchorX + cameraOffset.x - 2.05f,
@@ -441,11 +494,14 @@ namespace GameTwo
         readonly Leaf[] pool = new Leaf[32];
         readonly System.Random random = new System.Random(1327);
         readonly Vector3[] bridgeSources;
+        readonly float riverOffset;
         float next = .65f;
 
-        public ForestLeaves(Transform parent, Mesh mesh, Material material, Vector3[] bridgeSources)
+        public ForestLeaves(Transform parent, Mesh mesh, Material material, Vector3[] bridgeSources, float riverOffset)
         {
-            this.bridgeSources = bridgeSources ?? System.Array.Empty<Vector3>();
+            this.riverOffset = riverOffset;
+            this.bridgeSources = bridgeSources == null ? System.Array.Empty<Vector3>() :
+                System.Array.ConvertAll(bridgeSources, source => source + Vector3.right * riverOffset);
             var group = new GameObject("Hojas que caen").transform;
             group.SetParent(parent, false);
             for (int i = 0; i < pool.Length; i++)
@@ -514,7 +570,7 @@ namespace GameTwo
                     Spawn(source);
                     next = Range(.27f, .52f);
                 }
-                else if (player.x >= 74f && player.x <= 116f && floorHeight > 7.35f)
+                else if (player.x >= 74f + riverOffset && player.x <= 116f + riverOffset && floorHeight > 7.35f)
                 {
                     float depth = random.NextDouble() < .57 ? Range(-2.75f, 2.15f) : Range(2.1f, 6.8f);
                     Spawn(new Vector3(player.x + Range(-3.8f, 7.3f), floorHeight + Range(1.85f, 4.45f), depth));

@@ -8,11 +8,11 @@ namespace GameTwo
     internal sealed class ForestTrailNets : MonoBehaviour
     {
         const string Folder = "Claro/";
-        const float StoneRadius = .36f, DropEdge = 12.55f, GrabReach = .31f;
+        const float StoneRadius = .36f, DropEdge = 11.58f, GrabReach = .31f;
         const float GripTime = 18f / 24f, ReleaseTime = 17f / 24f;
         const float StoneLane = .38f;
         static readonly Vector3 StoneSpawn = new(8.95f, 0f, StoneLane);
-        static readonly Vector3 BranchSpawn = new(16.10f, 0f, -.68f);
+        static readonly Vector3 BranchSpawn = new(26.99f, 0f, -.68f);
 
         enum StoneMove { Ready, Braced, Rolling, Caught }
         enum BranchMove { Ready, Approaching, Picking, Carrying, Throwing, Loose, Caught }
@@ -60,8 +60,7 @@ namespace GameTwo
         {
             player = doll;
             ground = ForestMaterial("FOREST_GROUND");
-            ground.SetFloat("_Ground", .76f);
-            ground.SetFloat("_LeafLight", .20f);
+            ground.SetFloat("_Ground", 1f);
             rock = ForestMaterial("FOREST_ROCK");
             rock.SetFloat("_Cull", (float)CullMode.Off);
             bark = ForestMaterial("FOREST_BARK");
@@ -77,7 +76,7 @@ namespace GameTwo
             detail = new Material(fiber);
             detail.SetFloat("_BumpStrength", .27f);
             upperLine = new Material(fiber);
-            upperLine.SetFloat("_Exposure", .31f);
+            upperLine.SetFloat("_Exposure", .23f);
             var scene = Instantiate(layout, transform);
             scene.name = "Después del conejo · Rodada y mallas bajo hojas";
             var covers = new Renderer[2];
@@ -123,7 +122,7 @@ namespace GameTwo
             Physics.SyncTransforms();
             rollingNet.Configure(forest, doll, first, RestAt(first.x - 2.88f, -.33f), new Vector2(.61f, 2.44f),
                 firstBag, covers[0], leaf, leafMaterial);
-            branchNet.Configure(forest, doll, second, RestAt(second.x - 2.17f, -.15f), new Vector2(.62f, 2.44f),
+            branchNet.Configure(forest, doll, second, RestAt(second.x - 1.65f, -.15f), new Vector2(.62f, 2.44f),
                 secondBag, covers[1], leaf, leafMaterial);
             AddSideBanks(first);
             AddSideBanks(second);
@@ -204,12 +203,18 @@ namespace GameTwo
 
         internal void Frame(Vector3 player, float floor, float trackedX, ref Vector3 position, ref Quaternion rotation)
         {
-            float weight = Ease(7.68f, 9.34f, player.x) * (1f - Ease(18.55f, 19.91f, player.x));
+            float first = Ease(7.08f, 8.32f, player.x) * (1f - Ease(14.20f, 16.15f, player.x));
+            float beforeSecond = player.x - branchNet.Origin.x;
+            float second = Ease(-3.15f, -1.75f, beforeSecond) * (1f - Ease(.85f, 2.10f, beforeSecond));
+            float weight = Mathf.Max(first, second);
             if (weight <= 0f) return;
-            // Keep the stone, the lead-in to each net and the exit in the same shot.
             float targetX = Mathf.Lerp(trackedX + 1.43f, player.x + .45f, .36f);
-            var at = new Vector3(targetX - .14f, floor + 2.96f, -7.12f);
-            var look = new Vector3(targetX + .91f, floor + 1.17f, .21f);
+            float close = 1f - Ease(11.15f, 12.95f, player.x);
+            // Pass in front of the foreground trunk so the push is visible.
+            var at = new Vector3(targetX - .14f, floor + Mathf.Lerp(2.96f, 2.12f, close),
+                Mathf.Lerp(-7.12f, -4.14f, close));
+            var look = new Vector3(targetX + Mathf.Lerp(.91f, .24f, close),
+                floor + Mathf.Lerp(1.17f, .76f, close), .21f);
             position = Vector3.Lerp(position, at, weight);
             rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(look - at), weight);
         }
@@ -345,7 +350,7 @@ namespace GameTwo
         void PushStone(Vector2 input, float delta)
         {
             Vector3 contact = stone.position;
-            Vector3 stance = contact - Vector3.right * .67f;
+            Vector3 stance = contact - Vector3.right * .62f;
             Vector3 offset = player.Position - stance;
             offset.y = 0f;
             float shift = offset.sqrMagnitude < .038f

@@ -12,15 +12,16 @@ from mathutils import Vector, noise
 
 HERE = Path(__file__).resolve().parent
 TRAIL = run_path(str(HERE / 'Senda-Profunda.py'))
+apply_path_soil = TRAIL['apply_path_soil']
 BASE = TRAIL['PREVIOUS']
 NET = BASE['TOOLS']
 Mesh, game, coord, tube, strand, material, surface, rubble, blades, smooth = (
     BASE.get(k, TRAIL.get(k)) for k in
     ('Mesh', 'game', 'coord', 'tube', 'strand', 'material', 'surface_mesh', 'rubble', 'blades', 'smooth')
 )
-ROCK_X, LIP, ROCK_Z = 8.95, 12.55, .38
-STICK_X, STICK_Z = 16.10, -.68
-SITES = ((14.73, .24), (18.55, .24))
+ROCK_X, LIP, ROCK_Z = 8.95, 11.58, .38
+STICK_X, STICK_Z = 26.99, -.68
+SITES = ((13.48, .24), (28.48, .24))
 RNG = Random(41373)
 
 
@@ -28,15 +29,16 @@ def zones(ground):
     def rock_run(x, z):
         cross = abs(z - ROCK_Z)
         feather = 1. - smooth(.58, 1.38, cross)
-        entry = smooth(7.88, 8.87, x) * (1. - smooth(14.00, 15.33, x))
-        crest = .412 - .433 * smooth(LIP, 14.65, x)
+        entry = smooth(7.88, 8.87, x) * (1. - smooth(12.93, 14.08, x))
+        crest = .412 - .433 * smooth(LIP, 13.39, x)
         path = max(ground(x, z), crest + .04 * min(cross, .95) ** 2)
         return ground(x, z) + (path - ground(x, z)) * feather * entry + .017
 
     def second_rise(x, z):
-        hill = smooth(16.98, 18.48, x) * (1. - smooth(18.63, 19.44, x))
+        offset = x - SITES[1][0]
+        hill = smooth(-1.15, -.07, offset) * (1. - smooth(.14, .69, offset))
         cross = smooth(-2.07, -1.43, z) * (1. - smooth(.98, 1.76, z))
-        feather = smooth(16.98, 17.28, x) * (1. - smooth(19.08, 19.44, x))
+        feather = smooth(-1.15, -.89, offset) * (1. - smooth(.40, .69, offset))
         return ground(x, z) + (.146 * hill + .010 * feather) * cross
 
     return rock_run, second_rise
@@ -116,7 +118,7 @@ def leaf_cover(group, palette, site, height_at, index):
         loose = i >= 598
         spread = (1.36 if loose else 1.) * radial * sector
         x = site[0] + (.89 if index == 1 else .81) * cos(a) * spread
-        if x > 19.48:
+        if index == 2 and x > site[0] + .69:
             continue
         z = site[1] + 2.47 * sin(a) * spread
         height = height_at(x,z) + RNG.uniform(.037,.096)
@@ -176,11 +178,15 @@ def surroundings(group, palette, original, paths, heights):
 
     def terrain_piece(t, u, x0, x1, z0, z1, grade):
         x, z = x0 + (x1-x0)*t, z0 + (z1-z0)*u
-        return game(x, grade(x,z), z)
+        along = min(x - x0, x1 - x)
+        across = min(z - z0, z1 - z)
+        edge = min(along, across) + .065 * sin(x * 9.1 + z * 8.3)
+        # Sink the outer seam into the forest floor where the two meshes meet.
+        return game(x, grade(x,z) - .052 * (1. - smooth(.02, .44, edge)), z)
 
     for index, (x0,x1,z0,z1,grade) in enumerate((
-        (7.88,15.33,ROCK_Z-1.38,ROCK_Z+1.38,paths[0]),
-        (16.98,19.44,-2.07,1.76,paths[1])
+        (7.88,14.08,ROCK_Z-1.38,ROCK_Z+1.38,paths[0]),
+        (SITES[1][0]-1.15,SITES[1][0]+.69,-2.07,1.76,paths[1])
     ), 1):
         surface(f'Suelo · Subida de la red {index}', lambda t,u: terrain_piece(t,u,x0,x1,z0,z1,grade),
                 lambda p: (.31 + .026*sin(p.x*3+p.z), .32 + .028*cos(p.z*5+p.x), .234+.018*sin(p.z*3)),
@@ -190,7 +196,7 @@ def surroundings(group, palette, original, paths, heights):
     for side in (-1., 1.):
         rows = []
         for i in range(51):
-            x = ROCK_X - .26 + i * .102
+            x = ROCK_X - .26 + i * .088
             center = ROCK_Z + side * .241 + .021 * sin(x * 2.3 + side)
             width = (.059 + .022 * sin(i * 1.4)) * smooth(8.66, 9.18, x)
             rows.append([tracks.vertex(game(x, paths[0](x, z) + .007, z),
@@ -200,6 +206,33 @@ def surroundings(group, palette, original, paths, heights):
             for i in range(2):
                 tracks.face(a[i],a[i+1],b[i+1],b[i])
     tracks.finish('Surcos · La piedra hacia la bajada', palette['soil'], group, False)
+
+
+def woodland(group, palette, ground):
+    trees, canopy, undergrowth, leaves, stones = (Mesh() for _ in range(5))
+    for start, end in ((15.1, 26.7), (30.1, 42.0)):
+        for row, depth in enumerate((5.3, 9.4, 14.0)):
+            for i in range(8):
+                x = start + (end - start) * (i + .35 + RNG.uniform(-.25, .25)) / 8.
+                z = depth + RNG.uniform(-1.35, 1.35)
+                TRAIL['tree'](trees, canopy, x, z, RNG.uniform(.35, .76),
+                              RNG.uniform(10.1, 16.9) + row * .6, ground, row == 0)
+        for i in range(1300):
+            x, z = RNG.uniform(start, end), RNG.uniform(-5.1, 6.4)
+            if abs(z) > .75 or RNG.random() < .18:
+                blades(undergrowth, x, ground(x, z), z, RNG.uniform(.076, .29))
+            if i % 3 == 0:
+                NET['leaf'](leaves, x, ground(x, z) + .018, z, RNG.uniform(.069, .16),
+                            RNG.choice(((.34,.28,.20),(.39,.33,.23),(.29,.28,.19))))
+        for i in range(13):
+            x, z = RNG.uniform(start, end), RNG.choice((-1., 1.)) * RNG.uniform(2.9, 5.4)
+            r = RNG.uniform(.18, .59)
+            rubble(stones, (x, ground(x, z) + r * .20, z), (r, r * .68, r * 1.2))
+    trees.finish('Raíces · Bosque entre las redes y el río', palette['bark'], group)
+    canopy.finish('Briznas · Copas del bosque intermedio', palette['grass'], group)
+    undergrowth.finish('Briznas · Hierba del bosque intermedio', palette['grass'], group)
+    leaves.finish('Hojarasca · Bosque intermedio', palette['leaves'], group, False)
+    stones.finish('Paredes · Piedra baja del bosque intermedio', palette['rock'], group)
 
 
 def props(scene, palette):
@@ -289,7 +322,8 @@ def main(target):
     terrain=BASE['linked']('Barranco-del-bosque.blend','Relieve · Riberas y barranco',ground_group)
     bpy.context.view_layer.update()
     source=BASE['make_heights'](terrain)
-    original=source
+    def original(x, z):
+        return source(TRAIL['approach_origin'](x), z)
     paths=zones(original)
     layout=bpy.data.collections.new('Dos pasos cerrados · piedra y palo')
     root.collection.children.link(layout)
@@ -306,6 +340,7 @@ def main(target):
     for i,(site,grade) in enumerate(zip(SITES,paths),1):
         leaf_cover(layout,palette,site,grade,i)
     stone,stick=props(root,palette)
+    woodland(layout,palette,original)
     for label,x,z,grade in (('Piedra',ROCK_X,ROCK_Z,paths[0]),('Labio',LIP,ROCK_Z,paths[0]),
                             ('Palo',STICK_X,STICK_Z,original)):
         print(label, x,z,grade(x,z),flush=True)
@@ -326,6 +361,7 @@ def main(target):
             copy.name=obj.name+'_backup'
             copies.objects.link(copy)
     copies.hide_render=copies.hide_viewport=True
+    apply_path_soil(root)
     target.mkdir(parents=True,exist_ok=True)
     for group, filename in ((layout,'RedesDelSendero'),(stone,'PiedraRedSendero'),(stick,'PaloRedSendero')):
         export(group,target/(filename+'.fbx'))
@@ -336,9 +372,9 @@ def main(target):
         if area.type=='VIEW_3D':
             view=area.spaces.active
             view.shading.color_type='VERTEX'
-            view.region_3d.view_location=coord(game(14.85,1.8,.69))
+            view.region_3d.view_location=coord(game(23.3,1.8,.69))
             view.region_3d.view_rotation=Vector((.62,-1.4,.62)).to_track_quat('Z','Y')
-            view.region_3d.view_distance=15.
+            view.region_3d.view_distance=38.
     bpy.ops.wm.save_as_mainfile(filepath=str(target/'Redes-del-sendero.blend'),compress=True)
 
 

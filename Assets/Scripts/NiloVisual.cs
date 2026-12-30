@@ -70,7 +70,7 @@ namespace GameTwo
         struct PushArm
         {
             public Transform Shoulder, Elbow, Wrist;
-            public Transform Index, Middle;
+            public Vector3 PalmOffset, PalmNormal;
         }
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
@@ -91,13 +91,24 @@ namespace GameTwo
             LanternGrip = Array.Find(skeleton, bone => bone.name == "Farola.Anclaje");
             leftArm = FindArm("L");
             rightArm = FindArm("R");
+            var index = Array.Find(skeleton, bone => bone.name == "Índice.Base.R");
+            var middle = Array.Find(skeleton, bone => bone.name == "Medio.Base.R");
+            if (index && middle && rightArm.Wrist && leftArm.Wrist)
+            {
+                Vector3 palm = ((index.position + middle.position) * .5f - rightArm.Wrist.position) * .67f;
+                Vector3 normal = Vector3.Cross(palm, index.position - middle.position).normalized;
+                rightArm.PalmOffset = rightArm.Wrist.InverseTransformVector(palm);
+                rightArm.PalmNormal = rightArm.Wrist.InverseTransformDirection(normal);
+                // The left hand is skinned to its wrist without separate finger bones.
+                Vector3 acrossBody = pivot.right;
+                leftArm.PalmOffset = leftArm.Wrist.InverseTransformVector(Vector3.Reflect(palm, acrossBody));
+                leftArm.PalmNormal = leftArm.Wrist.InverseTransformDirection(Vector3.Reflect(normal, acrossBody));
+            }
             PushArm FindArm(string side) => new PushArm
             {
                 Shoulder = Array.Find(skeleton, bone => bone.name == "Brazo." + side),
                 Elbow = Array.Find(skeleton, bone => bone.name == "Antebrazo." + side),
-                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side),
-                Index = Array.Find(skeleton, bone => bone.name == "Índice.Base." + side),
-                Middle = Array.Find(skeleton, bone => bone.name == "Medio.Base." + side)
+                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side)
             };
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
@@ -303,22 +314,18 @@ namespace GameTwo
 
             void PutPalmOnStone(PushArm arm)
             {
-                if (!arm.Wrist || !arm.Shoulder || !arm.Elbow || !arm.Index || !arm.Middle) return;
+                if (!arm.Wrist || !arm.Shoulder || !arm.Elbow || arm.PalmOffset == Vector3.zero) return;
 
                 float side = Mathf.Sign(arm.Shoulder.position.z - pivot.position.z);
                 Vector3 sample = stone + new Vector3(-.83f, .126f, side * .145f);
                 if (!surface.Raycast(new Ray(sample, Vector3.right), out var hit, 1.10f)) return;
 
                 Transform wrist = arm.Wrist;
-                Vector3 knuckles = (arm.Index.position + arm.Middle.position) * .5f;
-                Vector3 palmOffset = (knuckles - wrist.position) * .67f;
+                Vector3 palmOffset = wrist.TransformVector(arm.PalmOffset);
                 Vector3 along = palmOffset.normalized;
                 Vector3 tangent = Vector3.ProjectOnPlane(Vector3.up, hit.normal).normalized;
                 Vector3 fingers = (tangent + hit.normal * .12f).normalized;
-                Vector3 across = (arm.Index.position - arm.Middle.position).normalized;
-                Vector3 dorsal = Vector3.Cross(along, across).normalized;
-                Quaternion aimFingers = Quaternion.FromToRotation(along, fingers);
-                if (Vector3.Dot(aimFingers * dorsal, hit.normal) < 0f) dorsal = -dorsal;
+                Vector3 dorsal = wrist.TransformDirection(arm.PalmNormal);
                 Quaternion align = Quaternion.LookRotation(fingers, hit.normal) *
                     Quaternion.Inverse(Quaternion.LookRotation(along, dorsal));
                 Quaternion turn = Quaternion.Slerp(Quaternion.identity, align, braceWeight);

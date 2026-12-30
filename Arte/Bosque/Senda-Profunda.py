@@ -6,15 +6,21 @@ from random import Random
 from runpy import run_path
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 
 
 HERE = Path(__file__).resolve().parent
 PREVIOUS = run_path(str(HERE / 'Senda-Repisas-y-Caja.py'))
+apply_path_soil = run_path(str(HERE / 'Tierra-del-sendero.py'))['aplicar']
 Mesh, game, coord, tube, strand, leaf, material, surface_mesh, smooth, rock_wall, rubble, blades = (
     PREVIOUS[key] for key in ('Mesh','game','coord','tube','strand','leaf','material','surface_mesh','smooth','rock_wall','rubble','blades'))
 SHIFT = -22.
+WAKE_SHIFT = -40.
+ARRIVAL_JOIN = -50.12
+RIVER_SHIFT = 31.
+APPROACH_START, APPROACH_END = 10.2, 11.7
 GAPS = tuple((a + SHIFT, b + SHIFT) for a, b in PREVIOUS['GAPS'])
 LEDGE, HEIGHT = -23.0, 1.79
 YARD = .13
@@ -57,6 +63,27 @@ def bend_fissures(obj):
     obj.data.update()
 
 
+def approach_origin(x):
+    extra = max(0., min(RIVER_SHIFT, (x - APPROACH_START) * RIVER_SHIFT /
+                      (APPROACH_END - APPROACH_START + RIVER_SHIFT)))
+    return x - extra
+
+
+def insert_river_approach(terrain):
+    mesh = bmesh.new()
+    mesh.from_mesh(terrain.data)
+    for x in (APPROACH_START, APPROACH_END):
+        # Divide the triangles at both ends so neither bank is stretched.
+        bmesh.ops.bisect_plane(mesh, geom=[*mesh.verts, *mesh.edges, *mesh.faces],
+            plane_co=Vector((-x, 0., 0.)), plane_no=Vector((1., 0., 0.)), dist=.00003)
+    for vertex in mesh.verts:
+        amount = max(0., min(1., (-vertex.co.x - APPROACH_START) / (APPROACH_END - APPROACH_START)))
+        vertex.co.x -= RIVER_SHIFT * amount
+    mesh.to_mesh(terrain.data)
+    mesh.free()
+    terrain.data.update()
+
+
 def extensions(group, palette):
     terrain=PREVIOUS['linked']('Barranco-del-bosque.blend','Relieve · Riberas y barranco',group)
     ground=PREVIOUS['make_heights'](terrain)
@@ -65,15 +92,48 @@ def extensions(group, palette):
         x,z = -v.co.x,-v.co.y
         if -33.<x<-20.6 and -3.69<z<4.54:
             v.co.z=grade(x,z,ground)
+    insert_river_approach(terrain)
     def walk(x,z):
         return grade(x,z,ground)
     new,_ = surface_mesh('Suelo · Camino del oeste',
-        lambda t,u: game(-50.12+22.23*t,walk(-50.12+22.23*t,-13.+26.0*u),-13.+26.0*u),
+        lambda t,u: game(ARRIVAL_JOIN+22.23*t,walk(ARRIVAL_JOIN+22.23*t,-13.+26.0*u),-13.+26.0*u),
         lambda p: color((.297,.327,.239),.75+.24*sin(p.z*2.7+p.x*.82)**2+.19*RNG.random()),
         group,palette['soil'],(178,82))
     PREVIOUS['split_out'](new,tuple((a,b,*PREVIOUS['TRENCH_DEPTH']) for a,b in GAPS))
     bend_fissures(new)
-    return walk
+    return walk, ground
+
+
+def arrival(group, palette, original, walk):
+    west = ARRIVAL_JOIN + WAKE_SHIFT - SHIFT
+
+    def heights(x, z):
+        restored = original(max(-27.965, x - WAKE_SHIFT), z)
+        join = smooth(ARRIVAL_JOIN - 2.8, ARRIVAL_JOIN, x)
+        return restored * (1. - join) + walk(x, z) * join
+
+    def point(t, u):
+        x, z = west + (ARRIVAL_JOIN - west) * t, -13. + 26. * u
+        return game(x, heights(x, z), z)
+
+    surface_mesh('Suelo · Antes de las grietas', point,
+        lambda p: color((.297,.327,.239),.75+.24*sin(p.z*2.7+p.x*.82)**2+.19*RNG.random()),
+        group, palette['soil'], (146,82))
+
+    for source, label, key in (
+        ('Troncos del sendero', 'Raíces · Troncos del sendero original', 'bark'),
+        ('Troncos de fondo', 'Raíces · Troncos de fondo del sendero', 'bark'),
+        ('Follaje y ramas', 'Follaje · Dosel del sendero original', 'grass'),
+        ('Helechos', 'Briznas · Helechos del sendero original', 'grass'),
+        ('Hierba del sendero', 'Briznas · Hierba del sendero original', 'grass'),
+        ('Hojas en el suelo', 'Follaje · Hojarasca del sendero original', 'grass'),
+        ('Piedras bajas', 'Piedras · Piedra baja del sendero original', 'rock'),
+    ):
+        obj = PREVIOUS['linked']('Senda-del-despertar.blend', source, group)
+        obj.name = label
+        obj.location.x -= WAKE_SHIFT
+        obj.data.materials.clear()
+        obj.data.materials.append(palette[key])
 
 
 def fracture_floor(group,palette):
@@ -209,6 +269,23 @@ def upper_path(ground,group,palette):
         return game(x,height+fringe*(.083*sin(x*1.16+z*.47)+.071*sin(z*2.2)),z)
     surface_mesh('Musgo · Rellano del bosque',terrace,
         lambda p: color((.386,.431,.263), .84+.23*RNG.random()),group,palette['soil'],(71,46))
+
+    def downhill_edge(t, u):
+        start = flat_end - 2.10
+        x = start + (crown_end - start) * t
+        inner = terrace((x - LEDGE) / (crown_end - LEDGE), .009)
+        spread = smooth(0., .35, t) * (1. - smooth(.72, 1., t))
+        width = .15 + spread * (2.05 + .21 * sin(x * 2.8))
+        z = inner.z - width * u
+        floor = ground(x, z)
+        rise = inner.y - ground(x, inner.z)
+        y = floor + (rise + .012) * (1. - smooth(0., .91, u)) - .045 * smooth(.71, 1., u)
+        return game(x, y, z)
+
+    # The skirt blends the visible side of the descent into the original floor.
+    surface_mesh('Transición visual · Tierra de la bajada', downhill_edge,
+        lambda p: (.297,.327,.239), group, palette['soil'], (36,18), flip=True)
+
     rock_wall('Pared · Escalón de piedra',[terrace(0.,i/52) for i in range(53)],game(1,0,0),2.44,group,palette['rock'])
     for sign,u in ((-1,0.),(1,1.)):
         rock_wall('Pared · Lateral del rellano '+str(sign),[terrace(i/75,u) for i in range(76)],
@@ -275,6 +352,69 @@ def woods_between(ground,group,palette):
     paths.finish('Huellas · Surcos de la caja guardada',palette['soil'],group,False)
 
 
+def ground_foreground_grass(group):
+    terrain_vertices, terrain_faces = [], []
+    for obj in group.objects:
+        if not obj.name.startswith(('Suelo · ', 'Musgo · ')):
+            continue
+        offset = len(terrain_vertices)
+        terrain_vertices.extend(obj.matrix_world @ vertex.co for vertex in obj.data.vertices)
+        terrain_faces.extend(tuple(offset + index for index in face.vertices) for face in obj.data.polygons)
+    terrain = PREVIOUS['BVHTree'].FromPolygons(terrain_vertices, terrain_faces)
+    downward = Vector((0., 0., -1.))
+
+    def ground_at(x, y):
+        hit, *_ = terrain.ray_cast(Vector((x, y, 3.)), downward, 6.)
+        return hit
+
+    for name in ('Briznas · Hierba del sendero original', 'Briznas · Bordes de las repisas'):
+        obj = group.objects[name]
+        mesh = obj.data
+        world = obj.matrix_world.copy()
+        to_local = world.to_3x3().inverted()
+        neighbors = [[] for _ in mesh.vertices]
+        for edge in mesh.edges:
+            a, b = edge.vertices
+            neighbors[a].append(b)
+            neighbors[b].append(a)
+
+        unvisited = set(range(len(mesh.vertices)))
+        while unvisited:
+            blade = [unvisited.pop()]
+            for vertex in blade:
+                for next_vertex in neighbors[vertex]:
+                    if next_vertex in unvisited:
+                        unvisited.remove(next_vertex)
+                        blade.append(next_vertex)
+
+            points = [world @ mesh.vertices[index].co for index in blade]
+            bottom = min(point.z for point in points)
+            stems = [point for point in points if point.z <= bottom + .006]
+            base = sum(stems, Vector((0., 0., 0.))) / len(stems)
+            if not (39. <= base.x <= 54.7 and .75 <= base.y <= 8.4):
+                continue
+
+            hit = ground_at(base.x, base.y)
+            if hit is None:
+                # A few blades straddle the cut. Seat them just inside the nearest bank.
+                for distance in (.035, .07, .13, .21):
+                    hits = [ground_at(base.x + side * distance, base.y) for side in (-1., 1.)]
+                    hit = next((point for point in hits if point is not None), None)
+                    if hit is not None:
+                        break
+            if hit is None:
+                continue
+
+            horizontal = hit.x - base.x
+            sink = min(0., hit.z - .021 - bottom)
+            if not horizontal and bottom <= hit.z + .005:
+                continue
+            adjustment = to_local @ Vector((horizontal, 0., sink))
+            for index in blade:
+                mesh.vertices[index].co += adjustment
+        mesh.update()
+
+
 def main(target):
     scene=bpy.data.scenes.new('Bosque profundo · grietas, caja y rellano')
     bpy.context.window.scene=scene
@@ -289,13 +429,16 @@ def main(target):
         'bark':material('Corteza · raíces y vetas',(.051,.038,.024),(.177,.133,.085),.91,.32,15),
         'mist':material('Niebla del fondo',(.015,.026,.036),(.061,.102,.125),1.,0.,6),
     }
-    ground=extensions(route,palette)
+    ground, original=extensions(route,palette)
     PREVIOUS['build_gaps'].__globals__['GAPS']=GAPS
     PREVIOUS['build_gaps'](ground,route,palette)
     fracture_floor(route,palette)
     far_bank(route,palette,ground)
     woods_between(ground,route,palette)
     upper_path(ground,route,palette)
+    arrival(route,palette,original,ground)
+    bpy.context.view_layer.update()
+    ground_foreground_grass(route)
     for obj in route.objects:
         if obj.name!='Relieve readaptado' and hasattr(obj.data,'set_sharp_from_angle'):
             obj.data.set_sharp_from_angle(angle=radians(53))
@@ -304,15 +447,16 @@ def main(target):
         copy.name=obj.name+'_backup'
         backups.objects.link(copy)
     backups.hide_render=backups.hide_viewport=True
+    apply_path_soil(scene)
     target.mkdir(parents=True,exist_ok=True)
     PREVIOUS['export_group'](route,target/'RepisasDelBosque.fbx')
     for area in bpy.context.screen.areas:
         if area.type=='VIEW_3D':
             view=area.spaces.active
             view.shading.color_type='VERTEX'
-            view.region_3d.view_location=coord(game(-32.,.1,0.))
+            view.region_3d.view_location=coord(game(-48.,.1,0.))
             view.region_3d.view_rotation=Vector((.29,-1.4,.78)).to_track_quat('Z','Y')
-            view.region_3d.view_distance=28.
+            view.region_3d.view_distance=43.
     bpy.ops.wm.save_as_mainfile(filepath=str(target/'Senda-Profunda.blend'),compress=True)
 
 

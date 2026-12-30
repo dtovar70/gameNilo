@@ -18,7 +18,7 @@ namespace GameTwo
         public AnimationClip Animation => animationClip;
         internal bool Attached { get; private set; }
 
-        Vector3 At(float seconds) => new Vector3(forward.Evaluate(seconds), height.Evaluate(seconds),
+        Vector3 At(float seconds) => transform.TransformPoint(forward.Evaluate(seconds), height.Evaluate(seconds),
             depth.Evaluate(seconds));
 
         internal bool CanGrab(LaundryDoll doll)

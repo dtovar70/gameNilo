@@ -6,6 +6,8 @@ Shader "Game 2/Bosque"
         _Tint ("Tono", Color) = (1, 1, 1, 1)
         _Bark ("Corteza", Range(0, 1)) = 0
         _Ground ("Suelo", Range(0, 1)) = 0
+        _Sendero ("Material maestro del sendero", Range(0, 1)) = 0
+        _FinSendero ("Transición al terreno de ribera", Vector) = (1000, 1001, 0, 0)
         _LeafLight ("Luz dispersa", Range(0, 1)) = 0
         _Wind ("Viento", Range(0, 1)) = 0
         _Waterline ("Nivel del agua", Float) = -13.3
@@ -22,7 +24,8 @@ Shader "Game 2/Bosque"
         #pragma surface surf Lambert vertex:sway addshadow
 
         fixed4 _Tint;
-        half _Bark, _Ground, _LeafLight, _Wind;
+        half _Bark, _Ground, _LeafLight, _Wind, _Sendero;
+        float4 _FinSendero;
         float _Waterline, _BarkAlongDepth;
         float4 _ForestLeftBoot, _ForestRightBoot, _ForestLanternRest;
         float4 _ForestLumberjackLeftBoot, _ForestLumberjackRightBoot, _ForestLumberjackGround;
@@ -98,6 +101,7 @@ Shader "Game 2/Bosque"
         {
             half3 paint = IN.painted.rgb * _Tint.rgb;
             half wetShine = 0;
+            half diffuseFill = _LeafLight;
             #if defined(FOREST_BARK)
             float2 uv = IN.uv_MainTex;
             half drift = noise(float2(uv.x * 24, uv.y * 1.25));
@@ -160,6 +164,19 @@ Shader "Game 2/Bosque"
 
             paint *= lerp(1, soil, _Ground);
             paint = lerp(paint, paint * half3(1.37, .98, .65), clods * _Ground * .51);
+
+            // Adjacent meshes sample the same earth and moss mask in world space.
+            if (_Sendero > .5)
+            {
+                half mask = noise(ground * .59 + .88 * noise(ground * 1.57));
+                half3 earth = lerp(half3(.049, .036, .022), half3(.095, .076, .043),
+                    smoothstep(.25, .52, mask));
+                half3 trail = lerp(earth, half3(.088, .093, .048), smoothstep(.52, .77, mask));
+                trail *= lerp(.86, 1.14, .68 * clods + .32 * speckle);
+                half blend = 1 - smoothstep(_FinSendero.x, _FinSendero.y, ground.x);
+                paint = lerp(paint, trail, blend);
+                diffuseFill = lerp(diffuseFill, .05, blend);
+            }
             #endif
             half groundFill = 0;
             #if defined(FOREST_GROUND) || defined(FOREST_TREAD_GRASS)
@@ -174,7 +191,7 @@ Shader "Game 2/Bosque"
             }
             #endif
             surface.Albedo = paint;
-            surface.Emission = paint * (_LeafLight + groundFill * half3(.20, .25, .31)) +
+            surface.Emission = paint * (diffuseFill + groundFill * half3(.20, .25, .31)) +
                 wetShine * half3(.012, .029, .039);
             surface.Alpha = 1;
         }

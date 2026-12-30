@@ -85,6 +85,14 @@ namespace GameTwo
         internal float HitFade => hitFade;
         Vector3 TakePosition => lamp.position - Vector3.up * .12f;
 
+        internal void MoveEast(float distance)
+        {
+            Vector3 offset = Vector3.right * distance;
+            transform.position += offset;
+            if (refuge) refuge.transform.position += offset;
+            lookout += distance;
+        }
+
         void Start() => PrepareEncounter();
 
         internal void Advance(LaundryDoll player, Vector2 input, bool step, bool landed, bool quiet, bool run, bool use, float dt)
@@ -417,6 +425,7 @@ namespace GameTwo
             treePivot.SetParent(transform, false);
             treePivot.position = ForestRefuge.GroundAt(new Vector3(trunk.position.x, actor.position.y, trunk.position.z));
             trunk.SetParent(treePivot, true);
+            ForestSceneryCollisions.AddCollider(trunk.GetComponent<MeshFilter>());
             for (int i = 0; i < bark.Length; i++)
             {
                 bark[i] = Find(visual, "ImpactoTala_" + ChopFrames[i]);

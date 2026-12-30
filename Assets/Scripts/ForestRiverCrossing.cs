@@ -14,18 +14,19 @@ namespace GameTwo
 
         public float ViewWeight(float x)
         {
+            x -= transform.position.x;
             float approach = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(riverSpan.x - 6f, riverSpan.x - 1f, x));
             float exit = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(riverSpan.y, riverSpan.y + 5f, x));
             return approach * (1f - exit);
         }
 
-        public float ClimbWeight(float x) => Window(x, riverSpan.x - 18.8f, riverSpan.x - 16.1f,
+        public float ClimbWeight(float x) => Window(x - transform.position.x, riverSpan.x - 18.8f, riverSpan.x - 16.1f,
             riverSpan.x - 7f, riverSpan.x - 4.1f);
 
-        public float RevealWeight(float x) => Window(x, riverSpan.x - 4.4f, riverSpan.x - 1.65f,
+        public float RevealWeight(float x) => Window(x - transform.position.x, riverSpan.x - 4.4f, riverSpan.x - 1.65f,
             riverSpan.x + .25f, riverSpan.x + 3.4f);
 
-        public float BridgeWeight(float x) => Window(x, riverSpan.x - 2.2f, riverSpan.x + .45f,
+        public float BridgeWeight(float x) => Window(x - transform.position.x, riverSpan.x - 2.2f, riverSpan.x + .45f,
             riverSpan.y + .95f, riverSpan.y + 4.2f);
 
         static float Window(float x, float start, float full, float release, float end) =>
@@ -45,8 +46,9 @@ namespace GameTwo
             }
 
             safePosition = checkpoint ? checkpoint.position : start;
+            float x = position.x - transform.position.x;
             return position.y < waterLevel - 1.5f ||
-                (position.x > riverSpan.x && position.x < riverSpan.y && position.y <= waterLevel + .08f);
+                (x > riverSpan.x && x < riverSpan.y && position.y <= waterLevel + .08f);
         }
 
         static bool Reached(Transform marker, Vector3 position) => marker &&

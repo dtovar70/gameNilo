@@ -49,7 +49,7 @@ namespace GameTwo
             if (!started)
             {
                 Vector3 player = opening.PlayerPosition;
-                if (player.x < entrance || player.y < 7.4f) return;
+                if (player.x < entrance + opening.RiverOffset || player.y < 7.4f) return;
                 started = true;
             }
 
@@ -108,7 +108,7 @@ namespace GameTwo
             float path = running * (1f - .20f * (1f - running) * (1f - running));
             Vector2 runPosition = Route(path);
             Vector2 place = running > 0f ? runPosition : Vector2.Lerp(Cover, TrunkEdge, peek);
-            Vector3 origin = new Vector3(place.x, 8f, place.y);
+            Vector3 origin = new Vector3(place.x + opening.RiverOffset, 8f, place.y);
             if (Physics.Raycast(origin + Vector3.up * 3f, Vector3.down, out RaycastHit ground,
                 6f, 1, QueryTriggerInteraction.Ignore))
                 origin.y = ground.point.y + .016f;

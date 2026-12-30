@@ -15,7 +15,7 @@ namespace GameTwo
         const float SpanEnd = 12.51f;
         const float GateX = 30.06f;
         const float GateClearance = 1.045f;
-        static readonly Vector3 Origin = new Vector3(116f, 7.80f, 0f);
+        static readonly Vector3 ChapterStart = new Vector3(116f, 7.80f, 0f);
         static readonly Vector3 Bell = new Vector3(6.94f, 0f, -.98f);
         static readonly Vector3 BridgeLever = new Vector3(13.36f, 0f, -1.21f);
         static readonly Vector3 Watch = new Vector3(17.88f, 0f, 1.10f);
@@ -58,10 +58,11 @@ namespace GameTwo
         Vector3 fallOrigin, cartFrom;
         Quaternion fallFacing;
 
-        public ForestServiceChapter(Transform owner, LumberjackEncounter encounter)
+        public ForestServiceChapter(Transform owner, LumberjackEncounter encounter, float riverOffset)
         {
             lumberjack = encounter;
-            root = Object.Instantiate(Resources.Load<GameObject>("Capitulo/PuestoDeCarga"), Origin, Quaternion.identity, owner).transform;
+            root = Object.Instantiate(Resources.Load<GameObject>("Capitulo/PuestoDeCarga"),
+                ChapterStart + Vector3.right * riverOffset, Quaternion.identity, owner).transform;
             root.name = "Puesto de carga · Entrada de servicio";
             deck = Find("TableroBasculante");
             bridgeLever = Find("PalancaPuente");
@@ -516,7 +517,8 @@ namespace GameTwo
         }
 
         Transform Find(string child) => Array.Find(root.GetComponentsInChildren<Transform>(true), item => item.name == child);
-        static Vector3 World(Vector3 local) => Origin + local;
+        Vector3 Origin => root.position;
+        Vector3 World(Vector3 local) => Origin + local;
         static Bounds BoundsOf(Renderer[] parts)
         {
             Bounds bounds = parts[0].bounds;
