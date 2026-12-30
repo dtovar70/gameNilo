@@ -14,6 +14,10 @@ namespace GameTwo
         public float LanternLiftDuration => visual.LanternLiftDuration;
         public float KnockdownDuration => visual.KnockdownDuration;
         public float StonePushDuration => visual.StonePushDuration;
+        public bool HasStickActions => visual.HasStickActions;
+        public float StickPickupDuration => visual.StickPickupDuration;
+        public float StickThrowDuration => visual.StickThrowDuration;
+        public Transform StickHand => visual.StickHand;
 
         const float JumpSpeed = 6.45f;
         const float StandingHeight = 1.22f;
@@ -53,6 +57,30 @@ namespace GameTwo
         }
 
         public void PickUp(Vector3 point) => visual.PickUp(point - Position);
+        public bool ApproachStake(Vector3 target, float delta)
+        {
+            Resize(StandingHeight);
+            strideVelocity = Vector3.zero;
+            Vector3 start = Position;
+            Vector3 walk = target - start;
+            walk.y = 0f;
+            Controller.Move(Vector3.ClampMagnitude(walk, 1.52f * delta) - Vector3.up * (2.1f * delta));
+            Vector3 moved = Position - start;
+            moved.y = 0f;
+            visual.Update(Vector2.zero, moved, Grounded, false, 0f, false, false, false, delta);
+            walk -= moved;
+            return walk.sqrMagnitude <= .0001f && Grounded;
+        }
+
+        public void BeginStakePull(Vector3 toward)
+        {
+            rise = -2f;
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            visual.BeginStakePull(toward);
+        }
+
+        public void SampleStakePull(float seconds) => visual.SampleStakePull(seconds);
         public void BeginLanternLift(Vector3 point) => visual.BeginLanternLift(point - Position);
         public void SampleLanternLift(float seconds, float delta) => visual.SampleLanternLift(seconds, delta);
         public void CarryLantern() => visual.CarryLantern();
@@ -85,7 +113,51 @@ namespace GameTwo
             return Mathf.Max(0f, moved.x);
         }
 
+        public void PushCrate(Vector3 target, Vector3 contact, Vector3 direction, float speed, float delta)
+        {
+            WalkBraced(target, direction, speed, delta);
+            visual.SampleCratePush(contact, direction, delta);
+        }
+
+        public void PushRoundedStone(Vector3 target, Vector3 center, Collider surface, float speed, float delta)
+        {
+            WalkBraced(target, Vector3.right, speed, delta);
+            visual.SampleRoundedStonePush(center, surface, delta);
+        }
+
+        void WalkBraced(Vector3 target, Vector3 direction, float speed, float delta)
+        {
+            Resize(StandingHeight);
+            strideVelocity = Vector3.zero;
+            landingJump = false;
+            Vector3 start = Position;
+            Vector3 flat = target - start;
+            flat.y = 0f;
+            Controller.Move(Vector3.ClampMagnitude(flat, speed * delta) + Vector3.down * (2.2f * delta));
+            Vector3 moved = Position - start;
+            moved.y = 0f;
+            visual.Update(new Vector2(direction.x, direction.z) * .2f, moved, Grounded, false, 0f, false, false, false, delta);
+        }
+
         public void EndBracedPush() => visual.EndBracedPush();
+
+        public void BeginStickAction(Vector3 direction)
+        {
+            strideVelocity = Vector3.zero;
+            rise = -2f;
+            landingJump = false;
+            visual.BeginStickAction(direction);
+        }
+
+        public void SampleStickAction(bool throwing, float seconds, float delta)
+        {
+            Resize(StandingHeight);
+            Controller.Move(Vector3.down * (2f * delta));
+            visual.SampleStickAction(throwing, seconds);
+        }
+
+        public void HoldStick() => visual.HoldStick();
+        public void ReleaseStickPose() => visual.ReleaseStickPose();
 
         public void BeginNetCapture()
         {

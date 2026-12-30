@@ -23,10 +23,16 @@ namespace GameTwo
         readonly AnimationClipPlayable wake;
         readonly AnimationClipPlayable climb;
         readonly AnimationClipPlayable stonePush;
+        readonly AnimationClipPlayable stakePull;
+        readonly AnimationClipPlayable stickPickup, stickThrow;
         readonly PushArm leftArm, rightArm;
         readonly int climbInput;
         readonly int stonePushInput;
+        readonly int stakePullInput;
+        readonly int stickPickupInput, stickThrowInput;
         readonly float[] pushEntryWeights;
+        readonly float[] stakeEntryWeights;
+        readonly float[] stickEntryWeights;
         readonly SkinnedMeshRenderer body;
         readonly Mesh regularBody, defeatBody;
         readonly int wakeFaceSlot;
@@ -36,6 +42,9 @@ namespace GameTwo
         Motion current;
         bool pickingUp;
         bool carryingLantern;
+        bool carryingStick;
+        Vector3 stickWristPosition;
+        Quaternion stickWristRotation, stickEntryFacing;
         double gaitPhase = StartingGaitPhase;
         float breathPhase;
         float braceWeight;
@@ -45,17 +54,23 @@ namespace GameTwo
         public float LanternLiftDuration => clips[(int)Motion.RaiseLantern].GetAnimationClip().length;
         public float KnockdownDuration => clips[(int)Motion.Defeat].GetAnimationClip().length;
         public float StonePushDuration => stonePush.IsValid() ? stonePush.GetAnimationClip().length : 0f;
+        public bool HasStickActions => stickPickup.IsValid() && stickThrow.IsValid() && rightArm.Wrist;
+        public float StickPickupDuration => stickPickup.GetAnimationClip().length;
+        public float StickThrowDuration => stickThrow.GetAnimationClip().length;
+        public Transform StickHand => rightArm.Wrist;
         public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
         Quaternion climbEntryFacing;
         readonly float[] climbEntryWeights;
         Quaternion defeatEntryFacing;
         Quaternion pushEntryFacing;
+        Quaternion stakeEntryFacing;
         readonly float[] defeatEntryWeights;
 
         struct PushArm
         {
             public Transform Shoulder, Elbow, Wrist;
+            public Transform Index, Middle;
         }
 
         public NiloVisual(Transform parent, AnimationClip wakeClip, Texture2D sleepingFace, AnimationClip climbClip)
@@ -80,7 +95,9 @@ namespace GameTwo
             {
                 Shoulder = Array.Find(skeleton, bone => bone.name == "Brazo." + side),
                 Elbow = Array.Find(skeleton, bone => bone.name == "Antebrazo." + side),
-                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side)
+                Wrist = Array.Find(skeleton, bone => bone.name == "Mano." + side),
+                Index = Array.Find(skeleton, bone => bone.name == "Índice.Base." + side),
+                Middle = Array.Find(skeleton, bone => bone.name == "Medio.Base." + side)
             };
             var animator = instance.GetComponent<Animator>();
             animator.applyRootMotion = false;
@@ -119,9 +136,17 @@ namespace GameTwo
             climbInput = motions.Length + (wakeClip ? 1 : 0);
             stonePushInput = climbInput + (climbClip ? 1 : 0);
             var pushClip = climbClip ? Resources.Load<AnimationClip>("Nilo/EmpujarPiedra") : null;
-            mixer = AnimationMixerPlayable.Create(graph, stonePushInput + (pushClip ? 1 : 0));
+            var stakeClip = Resources.Load<AnimationClip>("Nilo/LiberarConejo");
+            stakePullInput = stonePushInput + (pushClip ? 1 : 0);
+            var pickup = Resources.Load<AnimationClip>("Nilo/Nilo_Agarrar");
+            var release = Resources.Load<AnimationClip>("Nilo/Nilo_Lanzar");
+            stickPickupInput = stakePullInput + (stakeClip ? 1 : 0);
+            stickThrowInput = stickPickupInput + (pickup ? 1 : 0);
+            mixer = AnimationMixerPlayable.Create(graph, stickThrowInput + (release ? 1 : 0));
             defeatEntryWeights = new float[mixer.GetInputCount()];
             pushEntryWeights = pushClip ? new float[mixer.GetInputCount()] : null;
+            stakeEntryWeights = stakeClip ? new float[mixer.GetInputCount()] : null;
+            stickEntryWeights = pickup && release ? new float[mixer.GetInputCount()] : null;
             clips = new AnimationClipPlayable[motions.Length];
             times = new double[motions.Length];
             for (int i = 0; i < motions.Length; i++)
@@ -153,11 +178,29 @@ namespace GameTwo
                 stonePush.SetSpeed(0d);
                 graph.Connect(stonePush, 0, mixer, stonePushInput);
             }
+            if (stakeClip)
+            {
+                stakePull = AnimationClipPlayable.Create(graph, stakeClip);
+                stakePull.SetApplyFootIK(false);
+                stakePull.SetSpeed(0d);
+                graph.Connect(stakePull, 0, mixer, stakePullInput);
+            }
+            if (pickup) stickPickup = CreateAction(pickup, stickPickupInput);
+            if (release) stickThrow = CreateAction(release, stickThrowInput);
             var output = AnimationPlayableOutput.Create(graph, "Nilo", animator);
             output.SetSourcePlayable(mixer);
             mixer.SetInputWeight((int)Motion.Idle, 1f);
             graph.Play();
             graph.Evaluate(0);
+        }
+
+        AnimationClipPlayable CreateAction(AnimationClip source, int input)
+        {
+            var clip = AnimationClipPlayable.Create(graph, source);
+            clip.SetApplyFootIK(false);
+            clip.SetSpeed(0d);
+            graph.Connect(clip, 0, mixer, input);
+            return clip;
         }
 
         public void SampleWake(float seconds)
@@ -237,11 +280,62 @@ namespace GameTwo
 
         public void EndBracedPush() => braceWeight = 0f;
 
-        public void HoldStoneContact(Vector3 stone, float weight)
+        public void SampleCratePush(Vector3 contact, Vector3 direction, float delta)
+        {
+            LeanIntoPush(direction, delta);
+            HoldStoneContact(contact, braceWeight, direction);
+        }
+
+        void LeanIntoPush(Vector3 direction, float delta)
+        {
+            LookToward(direction);
+            pivot.localRotation = Quaternion.Slerp(pivot.localRotation, facing, 1f - Mathf.Exp(-20f * delta));
+            braceWeight = Mathf.MoveTowards(braceWeight, 1f, delta * 6f);
+            if (spine) spine.rotation = Quaternion.AngleAxis(23f * braceWeight, pivot.right) * spine.rotation;
+            if (chest) chest.rotation = Quaternion.AngleAxis(6f * braceWeight, pivot.right) * chest.rotation;
+        }
+
+        public void SampleRoundedStonePush(Vector3 stone, Collider surface, float delta)
+        {
+            LeanIntoPush(Vector3.right, delta);
+            PutPalmOnStone(leftArm);
+            PutPalmOnStone(rightArm);
+
+            void PutPalmOnStone(PushArm arm)
+            {
+                if (!arm.Wrist || !arm.Shoulder || !arm.Elbow || !arm.Index || !arm.Middle) return;
+
+                float side = Mathf.Sign(arm.Shoulder.position.z - pivot.position.z);
+                Vector3 sample = stone + new Vector3(-.83f, .126f, side * .145f);
+                if (!surface.Raycast(new Ray(sample, Vector3.right), out var hit, 1.10f)) return;
+
+                Transform wrist = arm.Wrist;
+                Vector3 knuckles = (arm.Index.position + arm.Middle.position) * .5f;
+                Vector3 palmOffset = (knuckles - wrist.position) * .67f;
+                Vector3 along = palmOffset.normalized;
+                Vector3 tangent = Vector3.ProjectOnPlane(Vector3.up, hit.normal).normalized;
+                Vector3 fingers = (tangent + hit.normal * .12f).normalized;
+                Vector3 across = (arm.Index.position - arm.Middle.position).normalized;
+                Vector3 dorsal = Vector3.Cross(along, across).normalized;
+                Quaternion aimFingers = Quaternion.FromToRotation(along, fingers);
+                if (Vector3.Dot(aimFingers * dorsal, hit.normal) < 0f) dorsal = -dorsal;
+                Quaternion align = Quaternion.LookRotation(fingers, hit.normal) *
+                    Quaternion.Inverse(Quaternion.LookRotation(along, dorsal));
+                Quaternion turn = Quaternion.Slerp(Quaternion.identity, align, braceWeight);
+                Quaternion rotateWrist = turn * wrist.rotation;
+                Vector3 target = hit.point + hit.normal * .027f - turn * palmOffset;
+                PlaceWrist(arm, Vector3.Lerp(wrist.position, target, braceWeight),
+                    Vector3.down + Vector3.forward * (Mathf.Sign(side) * .52f));
+                wrist.rotation = rotateWrist;
+            }
+        }
+
+        public void HoldStoneContact(Vector3 stone, float weight) => HoldStoneContact(stone, weight, Vector3.right);
+
+        void HoldStoneContact(Vector3 stone, float weight, Vector3 forward)
         {
             if (weight <= 0f) return;
-            Vector3 forward = Vector3.right;
-            Vector3 side = Vector3.back;
+            Vector3 side = Vector3.Cross(Vector3.up, forward);
             PlacePalm(leftArm);
             PlacePalm(rightArm);
 
@@ -251,26 +345,82 @@ namespace GameTwo
                 Vector3 shoulder = arm.Shoulder.position;
                 float sign = Mathf.Sign(Vector3.Dot(shoulder - pivot.position, side));
                 Vector3 target = stone - forward * .265f + Vector3.up * .199f + sign * side * .133f;
-                Vector3 reach = Vector3.Lerp(arm.Wrist.position, target, weight) - shoulder;
-                float a = Vector3.Distance(shoulder, arm.Elbow.position);
-                float b = Vector3.Distance(arm.Elbow.position, arm.Wrist.position);
-                float length = Mathf.Clamp(reach.magnitude, Mathf.Abs(a - b) + .01f, a + b - .012f);
-                Vector3 direction = reach.normalized;
-                Vector3 bend = Vector3.ProjectOnPlane(Vector3.down + side * (.44f * sign), direction).normalized;
-                float along = (a * a - b * b + length * length) / (2f * length);
-                Vector3 elbow = shoulder + direction * along + bend * Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
-                arm.Shoulder.rotation = Quaternion.FromToRotation(arm.Elbow.position - shoulder, elbow - shoulder) *
-                    arm.Shoulder.rotation;
-                arm.Elbow.rotation = Quaternion.FromToRotation(arm.Wrist.position - arm.Elbow.position,
-                    shoulder + direction * length - arm.Elbow.position) * arm.Elbow.rotation;
+                PlaceWrist(arm, Vector3.Lerp(arm.Wrist.position, target, weight), Vector3.down + side * (.44f * sign));
             }
         }
+
+        static void PlaceWrist(PushArm arm, Vector3 target, Vector3 guide)
+        {
+            Vector3 shoulder = arm.Shoulder.position;
+            Vector3 reach = target - shoulder;
+            float a = Vector3.Distance(shoulder, arm.Elbow.position);
+            float b = Vector3.Distance(arm.Elbow.position, arm.Wrist.position);
+            float length = Mathf.Clamp(reach.magnitude, Mathf.Abs(a - b) + .01f, a + b - .012f);
+            Vector3 direction = reach.normalized;
+            Vector3 bend = Vector3.ProjectOnPlane(guide, direction).normalized;
+            float along = (a * a - b * b + length * length) / (2f * length);
+            Vector3 elbow = shoulder + direction * along + bend * Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
+            arm.Shoulder.rotation = Quaternion.FromToRotation(arm.Elbow.position - shoulder, elbow - shoulder) *
+                arm.Shoulder.rotation;
+            arm.Elbow.rotation = Quaternion.FromToRotation(arm.Wrist.position - arm.Elbow.position,
+                shoulder + direction * length - arm.Elbow.position) * arm.Elbow.rotation;
+        }
+
+        public void BeginStickAction(Vector3 toward)
+        {
+            carryingStick = false;
+            stickEntryFacing = pivot.localRotation;
+            LookToward(toward);
+            for (int i = 0; i < stickEntryWeights.Length; i++)
+                stickEntryWeights[i] = mixer.GetInputWeight(i);
+        }
+
+        public void SampleStickAction(bool throwing, float seconds)
+        {
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .25f));
+            pivot.localRotation = Quaternion.Slerp(stickEntryFacing, facing, blend);
+            int input = throwing ? stickThrowInput : stickPickupInput;
+            for (int i = 0; i < stickEntryWeights.Length; i++)
+                mixer.SetInputWeight(i, Mathf.Lerp(stickEntryWeights[i], i == input ? 1f : 0f, blend));
+            var clip = throwing ? stickThrow : stickPickup;
+            clip.SetTime(Mathf.Min(seconds, clip.GetAnimationClip().length));
+            graph.Evaluate(0f);
+        }
+
+        public void HoldStick()
+        {
+            carryingStick = true;
+            stickWristPosition = pivot.InverseTransformPoint(rightArm.Wrist.position);
+            stickWristRotation = Quaternion.Inverse(pivot.rotation) * rightArm.Wrist.rotation;
+        }
+
+        public void ReleaseStickPose() => carryingStick = false;
 
         public void PickUp(Vector3 toward)
         {
             LookToward(toward);
             pickingUp = true;
             times[(int)Motion.PickUp] = 0d;
+        }
+
+        public void BeginStakePull(Vector3 toward)
+        {
+            if (!stakePull.IsValid()) return;
+            stakeEntryFacing = pivot.localRotation;
+            LookToward(toward);
+            for (int i = 0; i < stakeEntryWeights.Length; i++)
+                stakeEntryWeights[i] = mixer.GetInputWeight(i);
+        }
+
+        public void SampleStakePull(float seconds)
+        {
+            if (!stakePull.IsValid()) return;
+            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .36f));
+            pivot.localRotation = Quaternion.Slerp(stakeEntryFacing, facing, blend);
+            for (int i = 0; i < stakeEntryWeights.Length; i++)
+                mixer.SetInputWeight(i, i == stakePullInput ? blend : stakeEntryWeights[i] * (1f - blend));
+            stakePull.SetTime(Mathf.Min(seconds, stakePull.GetAnimationClip().length));
+            graph.Evaluate(0f);
         }
 
         public void BeginLanternLift(Vector3 toward)
@@ -319,11 +469,15 @@ namespace GameTwo
         public void Reset()
         {
             EndBracedPush();
+            ReleaseStickPose();
             pickingUp = false;
             gaitPhase = StartingGaitPhase;
             pivot.localPosition = Vector3.zero;
             pivot.localRotation = facing;
-            if (current == Motion.Defeat || stonePush.IsValid() && mixer.GetInputWeight(stonePushInput) > .001f)
+            if (current == Motion.Defeat || stonePush.IsValid() && mixer.GetInputWeight(stonePushInput) > .001f ||
+                stakePull.IsValid() && mixer.GetInputWeight(stakePullInput) > .001f ||
+                stickPickup.IsValid() && mixer.GetInputWeight(stickPickupInput) > .001f ||
+                stickThrow.IsValid() && mixer.GetInputWeight(stickThrowInput) > .001f)
             {
                 current = Motion.Idle;
                 if (body) body.sharedMesh = regularBody;
@@ -416,6 +570,12 @@ namespace GameTwo
             if (climb.IsValid()) mixer.SetInputWeight(climbInput, Mathf.Lerp(mixer.GetInputWeight(climbInput), 0f, blend));
             if (stonePush.IsValid())
                 mixer.SetInputWeight(stonePushInput, Mathf.Lerp(mixer.GetInputWeight(stonePushInput), 0f, blend));
+            if (stakePull.IsValid())
+                mixer.SetInputWeight(stakePullInput, Mathf.Lerp(mixer.GetInputWeight(stakePullInput), 0f, blend));
+            if (stickPickup.IsValid())
+                mixer.SetInputWeight(stickPickupInput, Mathf.Lerp(mixer.GetInputWeight(stickPickupInput), 0f, blend));
+            if (stickThrow.IsValid())
+                mixer.SetInputWeight(stickThrowInput, Mathf.Lerp(mixer.GetInputWeight(stickThrowInput), 0f, blend));
             for (int i = 0; i < clips.Length; i++)
             {
                 var motion = (Motion)i;
@@ -438,6 +598,11 @@ namespace GameTwo
             }
             graph.Evaluate(0f);
             ApplyBreathing(dt);
+            if (carryingStick)
+            {
+                PlaceWrist(rightArm, pivot.TransformPoint(stickWristPosition), Vector3.down + pivot.right * .46f);
+                rightArm.Wrist.rotation = pivot.rotation * stickWristRotation;
+            }
             return step;
         }
 

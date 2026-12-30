@@ -1,0 +1,320 @@
+"""Alarga el sendero y modela raíces enraizadas, grietas profundas y un rellano continuo."""
+
+from math import cos, pi, radians, sin, tau
+from pathlib import Path
+from random import Random
+from runpy import run_path
+import sys
+
+import bpy
+from mathutils import Vector
+
+
+HERE = Path(__file__).resolve().parent
+PREVIOUS = run_path(str(HERE / 'Senda-Repisas-y-Caja.py'))
+Mesh, game, coord, tube, strand, leaf, material, surface_mesh, smooth, rock_wall, rubble, blades = (
+    PREVIOUS[key] for key in ('Mesh','game','coord','tube','strand','leaf','material','surface_mesh','smooth','rock_wall','rubble','blades'))
+SHIFT = -22.
+GAPS = tuple((a + SHIFT, b + SHIFT) for a, b in PREVIOUS['GAPS'])
+LEDGE, HEIGHT = -23.0, 1.79
+YARD = .13
+RNG = Random(813920)
+
+
+def grade(x, z, original):
+    """Conecta el piso existente al oeste y forma un suelo cómodo para la caja."""
+    west = original(max(-27.965, x-SHIFT), z)
+    if x < -35.8:
+        height = west
+    octaves = .042*sin(x*.79+z*.68) + .063*sin(x*.38-z*.89) + .065*(z*.18)**2
+    if -35.8 <= x < -28:
+        begin = smooth(-35.8, -32.2, x)
+        end = smooth(-29.50, -28., x)
+        middle = west*(1.-begin) + octaves*begin
+        height = middle*(1.-end) + original(-27.965, z)*end
+    if x >= -28:
+        height = original(max(-27.965,x),z)
+    pad = smooth(-32.8, -31.3, x)*(1.-smooth(LEDGE+.07, LEDGE+2.2, x))
+    pad *= smooth(-3.68,-2.51,z)*(1.-smooth(3.42,4.53,z))
+    return height*(1.-pad)+YARD*pad
+
+
+def color(rgb, gain):
+    return tuple(max(0.,min(1.,v*gain)) for v in rgb)
+
+
+def bend_fissures(obj):
+    ends = PREVIOUS['TRENCH_DEPTH']
+    for v in obj.data.vertices:
+        x,z=-v.co.x,-v.co.y
+        if ends[0] <= z <= ends[1]:
+            fade=smooth(ends[0],ends[0]+.38,z)*(1.-smooth(ends[1]-.62,ends[1],z))
+            for a,b in GAPS:
+                side=-1 if abs(x-a)<abs(x-b) else 1
+                center=a if side<0 else b
+                edge=PREVIOUS['rip_edge'](a,b,side,z)
+                v.co.x -= (edge-center)*fade*(1.-smooth(.005,1.86,abs(x-center)))
+    obj.data.update()
+
+
+def extensions(group, palette):
+    terrain=PREVIOUS['linked']('Barranco-del-bosque.blend','Relieve · Riberas y barranco',group)
+    ground=PREVIOUS['make_heights'](terrain)
+    terrain.name='Relieve readaptado'
+    for v in terrain.data.vertices:
+        x,z = -v.co.x,-v.co.y
+        if -33.<x<-20.6 and -3.69<z<4.54:
+            v.co.z=grade(x,z,ground)
+    def walk(x,z):
+        return grade(x,z,ground)
+    new,_ = surface_mesh('Suelo · Camino del oeste',
+        lambda t,u: game(-50.12+22.23*t,walk(-50.12+22.23*t,-13.+26.0*u),-13.+26.0*u),
+        lambda p: color((.297,.327,.239),.75+.24*sin(p.z*2.7+p.x*.82)**2+.19*RNG.random()),
+        group,palette['soil'],(178,82))
+    PREVIOUS['split_out'](new,tuple((a,b,*PREVIOUS['TRENCH_DEPTH']) for a,b in GAPS))
+    bend_fissures(new)
+    return walk
+
+
+def fracture_floor(group,palette):
+    bottom, spears, hanging, mist=Mesh(),Mesh(),Mesh(),Mesh()
+    for a,b in GAPS:
+        mid=(a+b)*.5
+        old=None
+        for i in range(17):
+            z=-10.+i*1.14
+            y=-6.05-.5*sin(z*.74)+RNG.uniform(-.27,.26)
+            row=[]
+            for j in range(8):
+                x=mid-2.87+j*.77+RNG.uniform(-.134,.13)
+                shade=color((.14,.161,.167),RNG.uniform(.71,1.26))
+                row.append(bottom.vertex(game(x,y+RNG.uniform(-.30,.33),z),shade,(j*.34,i*.37)))
+            if old:
+                for j in range(7):
+                    bottom.face(old[j+1],old[j],row[j],row[j+1])
+            old=row
+        for i in range(83):
+            x=RNG.uniform(a-1.34,b+1.22)
+            z=RNG.uniform(-8.72,6.85)
+            h=RNG.uniform(.34,1.68)
+            rubble(spears,(x,-6.16+h*.39,z),(RNG.uniform(.16,.59),h,RNG.uniform(.25,.87)))
+        for i in range(9):
+            side=(-1)**i
+            edge=a if side<0 else b
+            z=RNG.uniform(-6.5,5.81)
+            top=game(edge,-1.02-RNG.uniform(0.,1.23),z)
+            points=[top,top+game(-side*.35,-.28,.38),top+game(-side*.59,-.69,.78),
+                    top+game(-side*.46,-1.09,1.21)]
+            tube(hanging,[points],[.046,.035,.018,.003],(.18,.152,.114),8)
+        for i in range(8):
+            z=-7.8+1.92*i
+            y=-5.0+.44*sin(i*.64)
+            coords=[game(a-1.6,y,z),game(b+1.6,y+.23,z+.20),
+                    game(b+1.74,y+2.18,z+.35),game(a-1.75,y+2.35,z+.12)]
+            uv=((0,0),(1,0),(1,1),(0,1))
+            mist.face(*(mist.vertex(v,(.10,.20,.26),t) for v,t in zip(coords,uv)))
+    bottom.finish('Piedras · Lecho perdido en la bruma',palette['rock'],group)
+    spears.finish('Piedras · Dientes de roca al fondo',palette['rock'],group)
+    hanging.finish('Raíces · Siluetas en la grieta',palette['bark'],group)
+    mist.finish('Bruma · Fondo oscuro de las grietas',palette['mist'],group,False)
+
+def far_bank(group,palette,ground):
+    shoulders, exposed = Mesh(), Mesh()
+    for index,(a,b) in enumerate(GAPS,1):
+        def slope(t,u):
+            x=a-.48+(b-a+.94)*t
+            z=2.45+u*4.94+.16*sin(t*pi*2.)
+            distance=smooth(.28,.998,u)
+            low=-6.1+sin(t*8.13+u*5.1)*.49
+            top=ground(x,z)-.20+.14*sin(t*5.5)
+            return game(x,low*(1.-distance)+top*distance,z)
+        surface_mesh('Piedras · Talud del fondo '+str(index),slope,
+            lambda p: color((.19,.214,.216),RNG.uniform(.69,1.20)),group,palette['rock'],(15,21))
+        for i in range(12):
+            p=slope(RNG.random(),RNG.uniform(.43,.99))
+            rubble(shoulders,p,(RNG.uniform(.27,.84),RNG.uniform(.40,1.21),RNG.uniform(.34,.79)))
+        base_x,base_z=(a-.72,5.07) if index==1 else (b+.72,4.65)
+        direction=1. if index==1 else -1.
+        toe=game(base_x+direction*.38,ground(base_x,base_z),base_z)
+        rubble(shoulders,(toe.x,toe.y-1.74,toe.z-.47),(.75,2.93,1.08))
+        rubble(shoulders,(toe.x+direction*.19,toe.y-2.04,toe.z+.12),(.58,3.17,.80))
+        for j,(dx,dz) in enumerate(((-.94,-.56),(-.71,-1.36),(.24,-1.18),(.59,-.67),(.83,.43),(-.83,.59))):
+            dx*=direction
+            p=game(base_x,ground(base_x,base_z),base_z)
+            end=p+game(dx*1.82,0,dz*1.69)
+            lip = a if index==1 else b
+            on_face=(end.x-lip)*direction>-.05
+            if on_face:
+                end.x=lip-direction*.054
+            end.y=ground(end.x,end.z)-(.69 if on_face else .075)
+            branch=p.lerp(end,.58)
+            branch.y=ground(branch.x,branch.z)+.18
+            path=[p+game(dx*.20,.69,dz*.15),p+game(dx*.55,.30,dz*.43),branch,end]
+            tube(exposed,[path],[.237,.185,.098,.017],color((.294,.239,.174),1.0+.07*sin(j)),9,1.75)
+            strand(exposed,(branch,), (end+game(-direction*.24,-.28,.21),),.039,(.263,.216,.167),.069,8,8)
+    shoulders.finish('Piedras · Apoyos bajo las raíces',palette['rock'],group)
+    exposed.finish('Raíces · Encajadas en roca y tierra',palette['bark'],group)
+
+
+def tree(wood,foliage,x,z,radius,height,ground,rooted=False):
+    center=game(x,ground(x,z)-.09,z)
+    side=game(RNG.uniform(-.90,.90),0.,RNG.uniform(-.76,.74))
+    path=[center+side*(t**1.42)+game(radius*.17*sin(5.7*t),t*height,radius*.14*sin(t*7.1))
+          for t in (0.,.025,.08,.21,.40,.61,.84,1.)]
+    scales=(1.62,1.31,1.02,.79,.62,.49,.37,.22) if rooted else (1.39,1.15,1.,.83,.68,.54,.35,.22)
+    tone=RNG.choice(((.248,.257,.226),(.302,.278,.224),(.267,.293,.245),(.244,.251,.241)))
+    tube(wood,[path],[radius*q for q in scales],tone,16,1.)
+    for i in range(7 if rooted else 4):
+        angle=tau*i/(7 if rooted else 4)+RNG.uniform(-.23,.23)
+        spread=radius*RNG.uniform(2.35,3.37)
+        vector=game(cos(angle),0,sin(angle))
+        tip=center+vector*spread
+        # Las raíces que apuntan hacia una abertura se agarran al canto y caen por la pared.
+        near_gap=next(((a,b) for a,b in GAPS if a < tip.x < b and abs(tip.z)<7.1),None)
+        if near_gap:
+            tip.x=(near_gap[0]-.046) if x<near_gap[0] else (near_gap[1]+.046)
+        tip.y=ground(tip.x,tip.z)-(.35 if near_gap else .022)
+        middle=center.lerp(tip,.58)
+        middle.y=max(middle.y,ground(middle.x,middle.z)+radius*.12)
+        points=[center+vector*radius*.31+game(0,radius*.91,0),center+vector*radius*.91+game(0,radius*.42,0),
+                middle, tip]
+        tube(wood,[points],[radius*.34,radius*.27,radius*.145,.024],color(tone,1.07),10,1.)
+        twig=tip+vector*.38+game(0.,0.,RNG.uniform(-.29,.29))
+        twig.y=ground(twig.x,twig.z)-(.32 if near_gap else .035)
+        strand(wood,(middle,),(twig,),radius*.08,color(tone,.94),.083,7,6)
+    for k in range(4):
+        angle=tau*(k/4.)+RNG.uniform(-.33,.33)
+        drift=game(cos(angle),0.,sin(angle))
+        start=path[4+k%2]-game(0,RNG.uniform(.09,.61),0)
+        span=radius*RNG.uniform(3.1,6.4)
+        end=start+drift*span+game(0,span*RNG.uniform(.58,1.25),0)
+        curve=[start,start.lerp(end,.53)-game(0,span*.09,0),end]
+        tube(wood,[curve],[radius*.25,radius*.154,.025],tone,8)
+        for i in range(32):
+            p=end+game(RNG.uniform(-1.65,1.65),RNG.uniform(-.55,.81),RNG.uniform(-1.62,1.62))
+            leaf(foliage,p.x,p.y,p.z,RNG.uniform(.23,.74),color((.245,.285,.203),RNG.uniform(.71,1.18)))
+
+
+def upper_path(ground,group,palette):
+    crown_end=-7.32
+    flat_end=-11.38
+    def terrace(t,u):
+        x=LEDGE+(crown_end-LEDGE)*t
+        near=-3.71+.18*sin(t*17.4)+.13*sin(t*29.1)
+        far=4.91-.83*smooth(-11.8,-9.8,x)-.63*smooth(-9.83,-7.4,x)
+        z=near+(far-near)*u
+        fringe=smooth(.66,3.64,abs(z))
+        drop=smooth(flat_end,crown_end,x)
+        height=HEIGHT*(1.-drop)+(ground(x,z)+.015)*drop
+        return game(x,height+fringe*(.083*sin(x*1.16+z*.47)+.071*sin(z*2.2)),z)
+    surface_mesh('Musgo · Rellano del bosque',terrace,
+        lambda p: color((.386,.431,.263), .84+.23*RNG.random()),group,palette['soil'],(71,46))
+    rock_wall('Pared · Escalón de piedra',[terrace(0.,i/52) for i in range(53)],game(1,0,0),2.44,group,palette['rock'])
+    for sign,u in ((-1,0.),(1,1.)):
+        rock_wall('Pared · Lateral del rellano '+str(sign),[terrace(i/75,u) for i in range(76)],
+                  game(0,0,sign),2.24,group,palette['rock'])
+    turf, wood, canopy, stones=Mesh(),Mesh(),Mesh(),Mesh()
+    for i in range(4900):
+        p=terrace(RNG.random(),RNG.random())
+        if RNG.random()<(.68 if abs(p.z)<.77 else .18):
+            continue
+        blades(turf,p.x,p.y,p.z,RNG.uniform(.065,.245))
+    for t,u,radius in ((.20,.91,.58),(.38,.04,.52),(.49,.96,.72),(.70,.88,.54),(.83,.94,.59)):
+        p=terrace(t,u)
+        def bank(x,z,anchor=p):
+            return anchor.y-.03-.16*max(0.,abs(z-anchor.z)-radius*.58)
+        tree(wood,canopy,p.x,p.z,radius,RNG.uniform(9.0,13.7),bank,t in (.20,.49))
+    for t in (.06,.11,.28,.44,.62,.75):
+        for u in (0.,1.):
+            p=terrace(t,u)
+            p.y-=RNG.uniform(.56,1.38)
+            rubble(stones,p,(RNG.uniform(.32,.69),RNG.uniform(.42,.82),RNG.uniform(.35,.69)))
+    turf.finish('Briznas · Bosque sobre el desnivel',palette['grass'],group)
+    wood.finish('Raíces · Arbolado arraigado del rellano',palette['bark'],group)
+    canopy.finish('Follaje · Copas del rellano',palette['grass'],group)
+    stones.finish('Piedras · Estratos del rellano',palette['rock'],group)
+
+
+def woods_between(ground,group,palette):
+    wood,leaves,floor,stone,paths=Mesh(),Mesh(),Mesh(),Mesh(),Mesh()
+    for x,z,r,h,anchor in ((GAPS[0][0]-.72,5.07,.92,15.6,True),
+                           (GAPS[1][1]+.72,4.65,.68,13.9,True),
+                           (-38.48,-3.92,.64,12.4,True),(-35.10,4.65,.54,12.7,False),
+                           (-32.09,4.49,.53,13.4,False),(-29.82,4.61,.81,15.5,True),
+                           (-26.52,5.44,.63,13.5,False)):
+        tree(wood,leaves,x,z,r,h,ground,anchor)
+    for i in range(21):
+        x=-49.5+i*1.07+RNG.uniform(-.49,.72)
+        z=RNG.uniform(7.6,13.1)
+        tree(wood,leaves,x,z,RNG.uniform(.36,.72),RNG.uniform(8.9,14.8),ground)
+    for i in range(4250):
+        x=RNG.uniform(-50.0,-23.1)
+        z=RNG.uniform(-4.75,5.75)
+        if any(PREVIOUS['rip_edge'](a,b,-1,z)-.13 < x < PREVIOUS['rip_edge'](a,b,1,z)+.13 for a,b in GAPS):
+            continue
+        if abs(z)<.95 and RNG.random()<.56: continue
+        if -31.2<x<-23.2 and -1.8<z<3.35 and RNG.random()<.76: continue
+        blades(floor,x,ground(x,z),z,RNG.uniform(.065,.255))
+    for x,z,r in ((-30.22,1.40,.62),(-29.63,1.26,.43),(-28.95,1.04,.26),(-28.63,3.77,.43),
+                  (-35.81,-1.99,.46),(-39.71,2.75,.46),(-24.29,3.54,.40)):
+        rubble(stone,(x,ground(x,z)+r*.19,z),(r,r*.81,r*.85))
+    for i in range(85):
+        t=i/84
+        x=-30.38+7.15*t
+        z=2.37*(1.-smooth(.10,.79,t))-.16*smooth(.17,.85,t)
+        for side in (-1.,1.):
+            base=z+side*.31+.056*sin(x*3.2)
+            corners=((-.071,-.029),(.078,-.026),(.064,.032),(-.09,.023))
+            ids=[paths.vertex(game(x+dx,ground(x+dx,base+dz)+.018,base+dz),
+                 color((.208,.201,.166),RNG.uniform(.86,1.20)),(t,dz)) for dx,dz in corners]
+            paths.face(*ids[::-1])
+    wood.finish('Raíces · Árboles de la grieta y del claro',palette['bark'],group)
+    leaves.finish('Follaje · Dosel del tramo largo',palette['grass'],group)
+    floor.finish('Briznas · Sotobosque del camino largo',palette['grass'],group)
+    stone.finish('Piedras · Nido de la caja y bordes',palette['rock'],group)
+    paths.finish('Huellas · Surcos de la caja guardada',palette['soil'],group,False)
+
+
+def main(target):
+    scene=bpy.data.scenes.new('Bosque profundo · grietas, caja y rellano')
+    bpy.context.window.scene=scene
+    route=bpy.data.collections.new('Senda y repisas del bosque profundo')
+    backups=bpy.data.collections.new('Senda profunda_backup')
+    scene.collection.children.link(route)
+    scene.collection.children.link(backups)
+    palette={
+        'soil':material('Tierra mezclada con musgo',(.061,.071,.040),(.238,.271,.137),.92,.24,18),
+        'rock':material('Roca fría y húmeda',(.034,.049,.050),(.171,.221,.225),.87,.44,9),
+        'grass':material('Hierba del rellano',(.071,.098,.045),(.21,.269,.116),.89,.12,24),
+        'bark':material('Corteza · raíces y vetas',(.051,.038,.024),(.177,.133,.085),.91,.32,15),
+        'mist':material('Niebla del fondo',(.015,.026,.036),(.061,.102,.125),1.,0.,6),
+    }
+    ground=extensions(route,palette)
+    PREVIOUS['build_gaps'].__globals__['GAPS']=GAPS
+    PREVIOUS['build_gaps'](ground,route,palette)
+    fracture_floor(route,palette)
+    far_bank(route,palette,ground)
+    woods_between(ground,route,palette)
+    upper_path(ground,route,palette)
+    for obj in route.objects:
+        if obj.name!='Relieve readaptado' and hasattr(obj.data,'set_sharp_from_angle'):
+            obj.data.set_sharp_from_angle(angle=radians(53))
+        copy=obj.copy()
+        copy.data=obj.data.copy()
+        copy.name=obj.name+'_backup'
+        backups.objects.link(copy)
+    backups.hide_render=backups.hide_viewport=True
+    target.mkdir(parents=True,exist_ok=True)
+    PREVIOUS['export_group'](route,target/'RepisasDelBosque.fbx')
+    for area in bpy.context.screen.areas:
+        if area.type=='VIEW_3D':
+            view=area.spaces.active
+            view.shading.color_type='VERTEX'
+            view.region_3d.view_location=coord(game(-32.,.1,0.))
+            view.region_3d.view_rotation=Vector((.29,-1.4,.78)).to_track_quat('Z','Y')
+            view.region_3d.view_distance=28.
+    bpy.ops.wm.save_as_mainfile(filepath=str(target/'Senda-Profunda.blend'),compress=True)
+
+
+if __name__=='__main__':
+    main(Path(sys.argv[sys.argv.index('--')+1]))

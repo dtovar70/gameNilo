@@ -67,7 +67,12 @@ namespace GameTwo
                 };
             });
             if (ropes.Length != 3 || Array.Exists(ropes, rope => rope.Close < 0 || rope.Lift < 0))
-                throw new InvalidOperationException("La red de captura necesita las mallas Bolsa, Nudos y Cuerda con sus formas.");
+            {
+                var found = Array.ConvertAll(ropes, rope =>
+                    rope.Mesh.name + " (" + string.Join(", ", BlendNames(rope.Mesh.sharedMesh)) + ")");
+                throw new InvalidOperationException("La red necesita Bolsa, Nudos y Cuerda con las formas Cerrar e Izar. Piezas: " +
+                    string.Join(" / ", found));
+            }
 
             var shader = Resources.Load<Shader>("Claro/FibraDeTrampa");
             fiber = new Material(shader);
@@ -163,11 +168,18 @@ namespace GameTwo
             BeginCapture(body ? body.position : player.Position, body ? PickupHeight : .067f);
         }
 
-        internal void CatchStaged(Transform subject, float clearance)
+        internal void CatchStaged(Transform subject)
         {
             if (!Armed || sensor) return;
             stagedCatch = subject;
-            BeginCapture(subject.position, clearance);
+            BeginCapture(subject.position, 0f);
+        }
+
+        internal void SampleStaged(float close, float lift, float age)
+        {
+            SetShapes(close,lift);
+            camouflagedLeaves.gameObject.SetActive(age < .11f);
+            fiberLight.intensity = .36f * close + .84f * Mathf.Clamp01(lift);
         }
 
         void BeginCapture(Vector3 position, float clearance)
@@ -178,7 +190,7 @@ namespace GameTwo
             center = transform.position + Vector3.up * clearance * transform.lossyScale.y;
             foreach (Loom rope in ropes) rope.Mesh.enabled = true;
             onSpring?.Invoke(transform.position);
-            Burst();
+            Burst(leaves.transform.position, 35, 1f);
         }
 
         internal bool Advance(float dt)
@@ -209,7 +221,6 @@ namespace GameTwo
                 caught.position = payload;
                 caught.rotation = Quaternion.AngleAxis(-68f * close + 19f * lift, Vector3.forward) * solidFacing;
             }
-            if (stagedCatch && elapsed < LiftTime + .08f) stagedCatch.position = payload;
             return false;
         }
 
@@ -245,18 +256,32 @@ namespace GameTwo
             }
         }
 
-        void Burst()
+        internal void BurstStagedLanding(Vector3 landing)
+        {
+            if (stagedCatch) Burst(landing + Vector3.up * .04f, 22, .66f);
+        }
+
+        internal void DriftStaged(Vector3 origin, Vector3 velocity)
+        {
+            if (!leaves.isPlaying) leaves.Play();
+            leaves.Emit(new ParticleSystem.EmitParams
+            {
+                position = origin, velocity = velocity, startSize = .079f, startLifetime = 1.2f
+            }, 1);
+        }
+
+        void Burst(Vector3 origin, int count, float strength)
         {
             leaves.Play();
-            for (int i = 0; i < 35; i++)
+            for (int i = 0; i < count; i++)
             {
                 float angle = i * 2.399963f;
                 Vector3 away = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
                 var leaf = new ParticleSystem.EmitParams
                 {
-                    position = leaves.transform.position + away * Mathf.Lerp(.18f, 1.1f, (i * 11 % 35) / 34f),
-                    velocity = away * Mathf.Lerp(.33f, 1.46f, (i * 17 % 35) / 34f) +
-                        Vector3.up * Mathf.Lerp(.77f, 2.29f, (i * 19 % 35) / 34f)
+                    position = origin + away * (strength * Mathf.Lerp(.18f, 1.1f, (i * 11 % 35) / 34f)),
+                    velocity = (away * Mathf.Lerp(.33f, 1.46f, (i * 17 % 35) / 34f) +
+                        Vector3.up * Mathf.Lerp(.77f, 2.29f, (i * 19 % 35) / 34f)) * strength
                 };
                 leaves.Emit(leaf, 1);
             }

@@ -116,7 +116,7 @@ namespace GameTwo
             pushLight = AddFill(set, "Luz rasante del empuje", new Vector3(-4.85f, 1.22f, -.74f), 0f, 2.20f);
             pushLight.enabled = false;
             PlaceTrailClue(owner.transform);
-            PlaceExitMarker(owner.transform);
+            PlaceExitMarker(owner.transform, new Vector3(14.29f, 0f, 1.40f), surface);
         }
 
         internal string ActionLabel(Vector3 player)
@@ -387,12 +387,11 @@ namespace GameTwo
             }
         }
 
-        void PlaceExitMarker(Transform parent)
+        internal static void PlaceExitMarker(Transform parent, Vector3 position, Material surface)
         {
             var model = Resources.Load<GameObject>("Claro/TroncoMarcado");
             if (!model) return;
 
-            Vector3 position = new Vector3(14.29f, 0f, 1.40f);
             if (Physics.Raycast(position + Vector3.up * 2.4f, Vector3.down, out RaycastHit ground,
                 4f, 1, QueryTriggerInteraction.Ignore))
                 position.y = ground.point.y;
