@@ -8,8 +8,9 @@ namespace GameTwo
     internal sealed class ForestTrailNets : MonoBehaviour
     {
         const string Folder = "Claro/";
-        const float StoneRadius = .36f, DropEdge = 11.58f, GrabReach = .31f;
-        const float GripTime = 18f / 24f, ReleaseTime = 17f / 24f;
+        const float StoneRadius = .36f, DropEdge = 11.58f;
+        const float GrabReach = .33f, GrabSide = .08f, BottleGrip = .112f, BottleNeckRadius = .025f;
+        const float GripTime = 18f / 24f, ReleaseTime = 19f / 24f;
         const float BottleRestHeight = .063f;
         const float StoneLane = .38f;
         static readonly Vector3 StoneSpawn = new(5.10f, 0f, 1.28f);
@@ -33,8 +34,10 @@ namespace GameTwo
         BranchMove branchMove;
         Vector3 aim;
         Vector3 restBranch;
-        Quaternion pickupGrip, heldGrip;
-        Vector3 pickupPosition, heldPosition;
+        Vector3 pickupContact;
+        Vector3 pickupGripPosition, throwGripPosition;
+        Quaternion pickupGripRotation, throwGripRotation;
+        float pickupSupport;
         float stoneAge, branchAge;
         bool movingBranch;
         (Rigidbody body, Vector3 velocity, Vector3 spin) pausedBody;
@@ -351,22 +354,33 @@ namespace GameTwo
                     if (use && CanTake()) StartPickup();
                     break;
                 case BranchMove.Approaching:
-                    if (player.ApproachStake(branch.position - Vector3.right * GrabReach, delta))
+                    if (player.ApproachStake(BottleNeck() + new Vector3(-GrabReach, 0f, GrabSide), delta))
                     {
+                        float floor = RestAt(player.Position.x, player.Position.z, .006f).y;
+                        float bottleFloor = branch.position.y - BottleRestHeight;
+                        pickupSupport = Mathf.Clamp(Mathf.Lerp(floor, bottleFloor, .5f) - player.Position.y,
+                            -.14f, .10f);
                         player.BeginStickAction(Vector3.right);
                         EnterBranch(BranchMove.Picking);
                     }
                     else if ((branchAge += delta) > 2.35f) EnterBranch(BranchMove.Ready);
                     break;
                 case BranchMove.Picking:
+                {
                     branchAge += delta;
-                    player.SampleStickAction(false, branchAge, delta);
-                    if (!movingBranch && branchAge >= GripTime) AttachBranch();
-                    if (movingBranch)
+                    bool contact = !movingBranch && branchAge >= GripTime;
+                    float sampleTime = contact ? GripTime : branchAge;
+                    player.SampleStickAction(false, sampleTime, delta, pickupSupport);
+                    if (!movingBranch)
                     {
-                        float grip = Ease(GripTime, GripTime + .19f, branchAge);
-                        branch.transform.localRotation = Quaternion.Slerp(pickupGrip, heldGrip, grip);
-                        branch.transform.localPosition = Vector3.Lerp(pickupPosition, heldPosition, grip);
+                        pickupContact = BottleNeck() + Vector3.up * BottleNeckRadius;
+                        player.AlignStickPickup(pickupContact, Ease(12f / 24f, GripTime, sampleTime));
+                        if (contact) AttachBranch();
+                    }
+                    else
+                    {
+                        float keepContact = 1f - Ease(GripTime + .085f, GripTime + .27f, branchAge);
+                        player.AlignStickPickup(pickupContact, keepContact);
                     }
                     if (branchAge >= player.StickPickupDuration)
                     {
@@ -374,7 +388,11 @@ namespace GameTwo
                         EnterBranch(BranchMove.Carrying);
                     }
                     break;
+                }
                 case BranchMove.Carrying:
+                    var grip = player.StickGrip;
+                    if (grip != null)
+                        BlendBottleGrip(pickupGripPosition, pickupGripRotation, grip.Position, grip.Rotation, player.StickHoldBlend);
                     if (use && player.Grounded)
                     {
                         aim = player.Facing;
@@ -382,17 +400,25 @@ namespace GameTwo
                         toward.y = 0f;
                         if (!branchNet.Cleared && toward.x > .59f && toward.magnitude < 4.85f &&
                             Vector3.Dot(aim, toward.normalized) > .43f) aim = toward.normalized;
+                        throwGripPosition = branch.transform.localPosition;
+                        throwGripRotation = branch.transform.localRotation;
                         player.BeginStickAction(aim);
                         EnterBranch(BranchMove.Throwing);
                     }
                     break;
                 case BranchMove.Throwing:
+                {
                     branchAge += delta;
-                    player.SampleStickAction(true, branchAge, delta);
-                    if (movingBranch && branchAge >= ReleaseTime) ThrowBranch();
+                    bool release = movingBranch && branchAge >= ReleaseTime;
+                    player.SampleStickAction(true, release ? ReleaseTime : branchAge, delta);
+                    if (movingBranch && player.StickGrip != null)
+                        BlendBottleGrip(throwGripPosition, throwGripRotation, pickupGripPosition, pickupGripRotation,
+                            NiloVisual.StickTransition(branchAge));
+                    if (release) ThrowBranch();
                     if (branchAge >= player.StickThrowDuration)
                         EnterBranch(branchNet.Cleared ? BranchMove.Caught : BranchMove.Loose);
                     break;
+                }
                 case BranchMove.Loose:
                     branchAge += delta;
                     if (branchNet.Cleared) EnterBranch(BranchMove.Caught);
@@ -479,18 +505,22 @@ namespace GameTwo
             EnterBranch(BranchMove.Approaching);
         }
 
+        Vector3 BottleNeck() => branch.transform.TransformPoint(Vector3.right * BottleGrip);
+
         void AttachBranch()
         {
-            Vector3 center = branch.position;
             branchShape.enabled = false;
             branch.interpolation = RigidbodyInterpolation.None;
             branch.transform.SetParent(player.StickHand, true);
-            branch.transform.position = center;
-            pickupGrip = branch.transform.localRotation;
-            pickupPosition = branch.transform.localPosition;
-            heldGrip = Quaternion.Inverse(player.StickHand.rotation) * Quaternion.LookRotation(Vector3.right);
-            heldPosition = pickupPosition - heldGrip * (Vector3.right * (.12f * branch.transform.localScale.x));
+            pickupGripPosition = branch.transform.localPosition;
+            pickupGripRotation = branch.transform.localRotation;
             movingBranch = true;
+        }
+
+        void BlendBottleGrip(Vector3 from, Quaternion fromRotation, Vector3 to, Quaternion toRotation, float weight)
+        {
+            branch.transform.SetLocalPositionAndRotation(Vector3.Lerp(from, to, weight),
+                Quaternion.Slerp(fromRotation, toRotation, weight));
         }
 
         void ThrowBranch()
@@ -527,6 +557,7 @@ namespace GameTwo
             branch.collisionDetectionMode = CollisionDetectionMode.Discrete;
             branch.isKinematic = true;
             branchShape.enabled = true;
+            Physics.IgnoreCollision(player.Controller, branchShape);
             branch.position = at;
             branch.rotation = Quaternion.Euler(0f, -24f, 0f);
             player.ReleaseStickPose();

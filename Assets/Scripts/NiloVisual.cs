@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
@@ -24,17 +25,18 @@ namespace GameTwo
         readonly AnimationClipPlayable climb;
         readonly AnimationClipPlayable stonePush;
         readonly AnimationClipPlayable stakePull;
-        readonly AnimationClipPlayable stickPickup, stickThrow;
+        readonly AnimationClipPlayable stickPickup, stickThrow, stickHold;
         readonly PushArm leftArm, rightArm;
         readonly int climbInput;
         readonly int stonePushInput;
         readonly int stakePullInput;
-        readonly int stickPickupInput, stickThrowInput;
+        readonly int stickPickupInput, stickThrowInput, stickHoldInput;
         readonly float[] pushEntryWeights;
         readonly float[] stakeEntryWeights;
         readonly float[] stickEntryWeights;
         readonly SkinnedMeshRenderer body;
-        readonly Mesh regularBody, defeatBody;
+        readonly Mesh regularBody, defeatBody, stickPickupBody, stickHoldBody;
+        readonly int stickGripShape;
         readonly int wakeFaceSlot;
         readonly MaterialPropertyBlock closedEyes;
         bool eyesClosed;
@@ -43,7 +45,11 @@ namespace GameTwo
         bool pickingUp;
         bool carryingLantern;
         bool carryingStick;
-        Vector3 stickWristPosition;
+        Vector3 stickWristOffset;
+        float stickHoldTime;
+        float stickHoldAge, stickThrowGrip;
+        float stickSupport;
+        readonly Quaternion[] stickFingerPose;
         Quaternion stickWristRotation, stickEntryFacing;
         double gaitPhase = StartingGaitPhase;
         float breathPhase;
@@ -58,6 +64,25 @@ namespace GameTwo
         public float StickPickupDuration => stickPickup.GetAnimationClip().length;
         public float StickThrowDuration => stickThrow.GetAnimationClip().length;
         public Transform StickHand => rightArm.Wrist;
+        internal BottleGrip StickGrip { get; }
+        internal float StickHoldBlend => StickTransition(stickHoldAge);
+
+        internal sealed class BottleGrip
+        {
+            internal readonly Vector3 Position;
+            internal readonly Quaternion Rotation;
+
+            internal BottleGrip(byte[] data)
+            {
+                using var reader = new BinaryReader(new MemoryStream(data));
+                Position = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                Rotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            }
+        }
+
+        internal static float StickTransition(float seconds) => Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .25f));
+        internal Vector3 StickPalm => StickHand.TransformPoint(
+            rightArm.PalmOffset + rightArm.PalmNormal * .016f);
         public bool PlantingLanding => current == Motion.Land && times[(int)Motion.Land] < LandingPlantTime;
 
         Quaternion climbEntryFacing;
@@ -93,6 +118,7 @@ namespace GameTwo
             LanternGrip = Array.Find(skeleton, bone => bone.name == "Farola.Anclaje");
             leftArm = FindArm("L");
             rightArm = FindArm("R");
+            stickFingerPose = new Quaternion[rightArm.FingerJoints.Length];
             var index = Array.Find(skeleton, bone => bone.name == "Índice.Base.R");
             var middle = Array.Find(skeleton, bone => bone.name == "Medio.Base.R");
             if (index && middle && rightArm.Wrist && leftArm.Wrist)
@@ -134,6 +160,12 @@ namespace GameTwo
             body = Array.Find(instance.GetComponentsInChildren<SkinnedMeshRenderer>(), renderer => renderer.name == "Nilo");
             regularBody = body ? body.sharedMesh : null;
             defeatBody = Resources.Load<Mesh>("Nilo/DerrotaBrazo");
+            stickPickupBody = Resources.Load<Mesh>("Nilo/NiloPesosRecogida");
+            stickHoldBody = Resources.Load<Mesh>("Nilo/NiloManoBotella");
+            stickGripShape = stickHoldBody ? stickHoldBody.GetBlendShapeIndex("AgarreBotella") : -1;
+            var grip = Resources.Load<TextAsset>("Nilo/AgarreBotella");
+            if (body && grip && stickGripShape >= 0 && grip.bytes.Length == 7 * sizeof(float))
+                StickGrip = new BottleGrip(grip.bytes);
             if (wakeClip && sleepingFace && body)
             {
                 wakeFaceSlot = Array.FindIndex(body.sharedMaterials, material => material && material.name == "NiloBody");
@@ -169,9 +201,11 @@ namespace GameTwo
             stakePullInput = stonePushInput + (pushClip ? 1 : 0);
             var pickup = Resources.Load<AnimationClip>("Nilo/Nilo_Agarrar");
             var release = Resources.Load<AnimationClip>("Nilo/Nilo_Lanzar");
+            var hold = Resources.Load<AnimationClip>("Nilo/Nilo_Sostener");
             stickPickupInput = stakePullInput + (stakeClip ? 1 : 0);
             stickThrowInput = stickPickupInput + (pickup ? 1 : 0);
-            mixer = AnimationMixerPlayable.Create(graph, stickThrowInput + (release ? 1 : 0));
+            stickHoldInput = stickThrowInput + (release ? 1 : 0);
+            mixer = AnimationMixerPlayable.Create(graph, stickHoldInput + (hold ? 1 : 0));
             defeatEntryWeights = new float[mixer.GetInputCount()];
             pushEntryWeights = pushClip ? new float[mixer.GetInputCount()] : null;
             stakeEntryWeights = stakeClip ? new float[mixer.GetInputCount()] : null;
@@ -216,6 +250,7 @@ namespace GameTwo
             }
             if (pickup) stickPickup = CreateAction(pickup, stickPickupInput);
             if (release) stickThrow = CreateAction(release, stickThrowInput);
+            if (hold) stickHold = CreateAction(hold, stickHoldInput);
             var output = AnimationPlayableOutput.Create(graph, "Nilo", animator);
             output.SetSourcePlayable(mixer);
             mixer.SetInputWeight((int)Motion.Idle, 1f);
@@ -418,6 +453,7 @@ namespace GameTwo
 
         public void BeginStickAction(Vector3 toward)
         {
+            stickThrowGrip = carryingStick ? StickHoldBlend : 0f;
             carryingStick = false;
             stickEntryFacing = pivot.localRotation;
             LookToward(toward);
@@ -425,26 +461,110 @@ namespace GameTwo
                 stickEntryWeights[i] = mixer.GetInputWeight(i);
         }
 
-        public void SampleStickAction(bool throwing, float seconds)
+        public void SampleStickAction(bool throwing, float seconds, float support)
         {
-            float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(seconds / .25f));
+            if (!throwing && body && stickPickupBody && body.sharedMesh == regularBody)
+                body.sharedMesh = stickPickupBody;
+            float blend = StickTransition(seconds);
             pivot.localRotation = Quaternion.Slerp(stickEntryFacing, facing, blend);
             int input = throwing ? stickThrowInput : stickPickupInput;
             for (int i = 0; i < stickEntryWeights.Length; i++)
                 mixer.SetInputWeight(i, Mathf.Lerp(stickEntryWeights[i], i == input ? 1f : 0f, blend));
             var clip = throwing ? stickThrow : stickPickup;
-            clip.SetTime(Mathf.Min(seconds, clip.GetAnimationClip().length));
+            float length = clip.GetAnimationClip().length;
+            float upright = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(length - .57f, length - .12f, seconds));
+            SetStickSupport(throwing ? 0f : support * blend * (1f - upright));
+            clip.SetTime(Mathf.Min(seconds, length));
             graph.Evaluate(0f);
+            if (throwing)
+            {
+                ApplyStickGrip((1f - blend) * (StickGrip == null ? 1f :
+                    stickThrowGrip * (1f - stickEntryWeights[stickHoldInput])));
+                SetStickGripShape(stickThrowGrip * (1f - blend));
+            }
+        }
+
+        public void AlignStickPickup(Vector3 contact, float weight)
+        {
+            if (weight <= 0f || rightArm.PalmOffset == Vector3.zero) return;
+            var wrist = rightArm.Wrist;
+            Quaternion rotation = wrist.rotation;
+            Vector3 target = wrist.position + contact - StickPalm;
+            Vector3 bend = rightArm.Elbow.position - rightArm.Shoulder.position;
+            PlaceWrist(rightArm, Vector3.Lerp(wrist.position, target, weight), bend);
+            wrist.rotation = rotation;
         }
 
         public void HoldStick()
         {
-            carryingStick = true;
-            stickWristPosition = pivot.InverseTransformPoint(rightArm.Wrist.position);
+            RestoreStickBody();
+            stickHoldTime = 0f;
+            stickHoldAge = 0f;
+            if (stickHold.IsValid())
+            {
+                if (StickGrip != null)
+                    for (int i = 0; i < stickEntryWeights.Length; i++) stickEntryWeights[i] = mixer.GetInputWeight(i);
+                SetPoseInput(stickHoldInput);
+                stickHold.SetTime(0d);
+                graph.Evaluate(0f);
+            }
+            stickWristOffset = pivot.InverseTransformVector(rightArm.Wrist.position - rightArm.Shoulder.position);
             stickWristRotation = Quaternion.Inverse(pivot.rotation) * rightArm.Wrist.rotation;
+            for (int i = 0; i < stickFingerPose.Length; i++)
+                stickFingerPose[i] = rightArm.FingerJoints[i].bone.localRotation;
+            if (StickGrip != null && stickHold.IsValid())
+            {
+                for (int i = 0; i < stickEntryWeights.Length; i++) mixer.SetInputWeight(i, stickEntryWeights[i]);
+                graph.Evaluate(0f);
+            }
+            carryingStick = true;
         }
 
-        public void ReleaseStickPose() => carryingStick = false;
+        void ApplyStickGrip(float weight)
+        {
+            if (weight <= .001f) return;
+            var wrist = rightArm.Wrist;
+            Vector3 target = rightArm.Shoulder.position + pivot.TransformVector(stickWristOffset);
+            Quaternion rotation = Quaternion.Slerp(wrist.rotation, pivot.rotation * stickWristRotation, weight);
+            PlaceWrist(rightArm, Vector3.Lerp(wrist.position, target, weight), Vector3.down + pivot.right * .46f);
+            wrist.rotation = rotation;
+            for (int i = 0; i < stickFingerPose.Length; i++)
+            {
+                var finger = rightArm.FingerJoints[i].bone;
+                finger.localRotation = Quaternion.Slerp(finger.localRotation, stickFingerPose[i], weight);
+            }
+        }
+
+        public void ReleaseStickPose()
+        {
+            carryingStick = false;
+            RestoreStickBody();
+        }
+
+        void RestoreStickBody()
+        {
+            SetStickSupport(0f);
+            if (body && stickPickupBody && body.sharedMesh == stickPickupBody) body.sharedMesh = regularBody;
+            SetStickGripShape(0f);
+        }
+
+        void SetStickGripShape(float weight)
+        {
+            if (StickGrip == null) return;
+            if (weight <= 0f)
+            {
+                if (body.sharedMesh == stickHoldBody) body.sharedMesh = regularBody;
+                return;
+            }
+            if (body.sharedMesh == regularBody) body.sharedMesh = stickHoldBody;
+            if (body.sharedMesh == stickHoldBody) body.SetBlendShapeWeight(stickGripShape, 100f * weight);
+        }
+
+        void SetStickSupport(float support)
+        {
+            pivot.localPosition += Vector3.up * (support - stickSupport);
+            stickSupport = support;
+        }
 
         public void PickUp(Vector3 toward)
         {
@@ -527,7 +647,8 @@ namespace GameTwo
             if (current == Motion.Defeat || stonePush.IsValid() && mixer.GetInputWeight(stonePushInput) > .001f ||
                 stakePull.IsValid() && mixer.GetInputWeight(stakePullInput) > .001f ||
                 stickPickup.IsValid() && mixer.GetInputWeight(stickPickupInput) > .001f ||
-                stickThrow.IsValid() && mixer.GetInputWeight(stickThrowInput) > .001f)
+                stickThrow.IsValid() && mixer.GetInputWeight(stickThrowInput) > .001f ||
+                stickHold.IsValid() && mixer.GetInputWeight(stickHoldInput) > .001f)
             {
                 current = Motion.Idle;
                 if (body) body.sharedMesh = regularBody;
@@ -617,6 +738,12 @@ namespace GameTwo
 
             float blendRate = steppingOutOfLanding ? 52f : current == Motion.Air || current == Motion.Land ? 30f : 17f;
             float blend = 1f - Mathf.Exp(-blendRate * dt);
+            if (carryingStick && StickGrip != null && StickHoldBlend < 1f)
+            {
+                float previous = StickHoldBlend;
+                stickHoldAge += dt;
+                blend = (StickHoldBlend - previous) / (1f - previous);
+            }
             if (climb.IsValid()) mixer.SetInputWeight(climbInput, Mathf.Lerp(mixer.GetInputWeight(climbInput), 0f, blend));
             if (stonePush.IsValid())
                 mixer.SetInputWeight(stonePushInput, Mathf.Lerp(mixer.GetInputWeight(stonePushInput), 0f, blend));
@@ -626,10 +753,22 @@ namespace GameTwo
                 mixer.SetInputWeight(stickPickupInput, Mathf.Lerp(mixer.GetInputWeight(stickPickupInput), 0f, blend));
             if (stickThrow.IsValid())
                 mixer.SetInputWeight(stickThrowInput, Mathf.Lerp(mixer.GetInputWeight(stickThrowInput), 0f, blend));
+            bool holdIdle = stickHold.IsValid() && carryingStick && current == Motion.Idle;
+            float holdWeight = 0f;
+            if (stickHold.IsValid())
+            {
+                holdWeight = Mathf.Lerp(mixer.GetInputWeight(stickHoldInput), holdIdle ? 1f : 0f, blend);
+                mixer.SetInputWeight(stickHoldInput, holdWeight);
+                if (holdIdle)
+                {
+                    stickHoldTime = Mathf.Repeat(stickHoldTime + dt, stickHold.GetAnimationClip().length);
+                    stickHold.SetTime(stickHoldTime);
+                }
+            }
             for (int i = 0; i < clips.Length; i++)
             {
                 var motion = (Motion)i;
-                float weight = Mathf.Lerp(mixer.GetInputWeight(i), current == motion ? 1f : 0f, blend);
+                float weight = Mathf.Lerp(mixer.GetInputWeight(i), current == motion && !holdIdle ? 1f : 0f, blend);
                 mixer.SetInputWeight(i, weight);
                 if (weight < .0001f) continue;
 
@@ -650,8 +789,9 @@ namespace GameTwo
             ApplyBreathing(dt);
             if (carryingStick)
             {
-                PlaceWrist(rightArm, pivot.TransformPoint(stickWristPosition), Vector3.down + pivot.right * .46f);
-                rightArm.Wrist.rotation = pivot.rotation * stickWristRotation;
+                if (!holdIdle || StickGrip == null)
+                    ApplyStickGrip((1f - holdWeight) * (StickGrip == null ? 1f : StickHoldBlend));
+                SetStickGripShape(StickHoldBlend);
             }
             return step;
         }

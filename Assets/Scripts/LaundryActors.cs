@@ -18,6 +18,8 @@ namespace GameTwo
         public float StickPickupDuration => visual.StickPickupDuration;
         public float StickThrowDuration => visual.StickThrowDuration;
         public Transform StickHand => visual.StickHand;
+        internal NiloVisual.BottleGrip StickGrip => visual.StickGrip;
+        internal float StickHoldBlend => visual.StickHoldBlend;
 
         const float JumpSpeed = 6.45f;
         const float StandingHeight = 1.22f;
@@ -165,13 +167,14 @@ namespace GameTwo
             visual.BeginStickAction(direction);
         }
 
-        public void SampleStickAction(bool throwing, float seconds, float delta)
+        public void SampleStickAction(bool throwing, float seconds, float delta, float support = 0f)
         {
             Resize(StandingHeight);
             Controller.Move(Vector3.down * (2f * delta));
-            visual.SampleStickAction(throwing, seconds);
+            visual.SampleStickAction(throwing, seconds, support);
         }
 
+        public void AlignStickPickup(Vector3 contact, float weight) => visual.AlignStickPickup(contact, weight);
         public void HoldStick() => visual.HoldStick();
         public void ReleaseStickPose() => visual.ReleaseStickPose();
 
